@@ -71,13 +71,22 @@ class ScanPhotoUseCase @Inject constructor(
         val snap = matcher.current()
         val fullText = blocks.joinToString(" ") { it.text }
         // One name per printed brand line, so two medicines that OCR puts in one text block both come out.
+        val allLines = blocks.flatMap { b -> b.lines.filterNot { TextNormalizer.isNoise(it.text) } }
         val lineNames = blocks.flatMap { b ->
             val useful = b.lines.filterNot { TextNormalizer.isNoise(it.text) }
             useful.mapIndexedNotNull { i, line ->
-                val context = useful.subList(maxOf(0, i - 1), minOf(useful.size, i + 4)).joinToString(" ") { it.text }
-                val cands = snap.matcher.matchOcrLine(line.text, useful.getOrNull(i + 1)?.text, context, fullText)
-                if (cands.isEmpty()) null else NameHit(line.box, cands, line.text)
+                // Strength is read from text printed close to the name, in any block (ML Kit often splits a strip's
+                // print into several blocks); text height sets the distance, so it works for any photo size.
+                val reach = minOf(line.box.width, line.box.height).coerceAtLeast(1f) * CONTEXT_REACH
+                val context = allLines.filter { it.box.distanceTo(line.box.cx, line.box.cy) <= reach }.joinToString(" ") { it.text }
+                snap.matcher.matchOcrLine(line.text, useful.getOrNull(i + 1)?.text, context, fullText)
+                    ?.let { NameHit(line.box, it.candidates, line.text) to it.confirmed }
             }
+        }.let { hits ->
+            // Unconfirmed names (no strength read nearby) count only when the brand is printed more than once,
+            // as on every strip; a single stray look-alike word is dropped.
+            val seen = hits.groupingBy { it.first.topId }.eachCount()
+            hits.filter { (hit, confirmed) -> confirmed || (seen[hit.topId] ?: 0) >= 2 }.map { it.first }
         }
         // No clear brand line (e.g. a generic-named product): fall back to matching whole blocks.
         val names = lineNames.ifEmpty {
@@ -91,8 +100,15 @@ class ScanPhotoUseCase @Inject constructor(
         }
         val oneMode = oneMedicineOverride ?: s.oneMedicineMode
         val grouped = DetectionGrouper.group(dets, names, bitmap.width, bitmap.height, oneMode)
-        val lines = ScanAssembler(FlagEvaluator(s.thresholds)) { id -> snap.medicines[id]?.toInfo() }
-            .assemble(grouped, engine.isAvailable)
+        // Brand-like names printed on the strips that are not in the medicine list (e.g. a newer medicine).
+        val unknown = if (lineNames.isEmpty()) emptyList() else snap.matcher.unknownNames(
+            allLines.map { it.text }, lineNames.map { it.text },
+        ).map { name ->
+            val box = allLines.firstOrNull { it.text.contains(name) }?.box
+            ScanLine(null, emptyList(), name, 0, false, 0f, 0.0, SaleUnit.PIECE, 1, Flag.RED, box, emptyList())
+        }
+        val lines = (ScanAssembler(FlagEvaluator(s.thresholds)) { id -> snap.medicines[id]?.toInfo() }
+            .assemble(grouped, engine.isAvailable) + unknown)
             .let { l -> if (l.isEmpty()) listOf(emptyLine(engine.isAvailable)) else l }
 
         val ocrJson = JSONArray().apply {
@@ -118,6 +134,11 @@ class ScanPhotoUseCase @Inject constructor(
     private fun emptyLine(modelAvailable: Boolean) = ScanLine(
         null, emptyList(), null, 0, false, 0f, 0.0, SaleUnit.PIECE, 1, Flag.RED, null, emptyList(),
     )
+
+    private companion object {
+        /** How far (in text heights) from a name line to look for its strength. */
+        const val CONTEXT_REACH = 4f
+    }
 
     private fun decode(path: String): Bitmap {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }

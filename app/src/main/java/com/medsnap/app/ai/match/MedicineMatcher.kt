@@ -32,6 +32,12 @@ data class MatchEntry(
 data class MatchCandidate(val id: Long, val score: Double)
 
 /**
+ * A medicine name read on one photo line. [confirmed] when the strength printed nearby agrees; otherwise it is a
+ * near-exact brand without a readable strength, which the scan keeps only if the same brand is read more than once.
+ */
+data class LineMatch(val candidates: List<MatchCandidate>, val confirmed: Boolean)
+
+/**
  * In-memory fuzzy index over all medicines.
  * OCR score = 0.6 x brand similarity + 0.3 x strength match + 0.1 x company/generic match. Brand similarity is the
  * mean of Jaro-Winkler and edit similarity: Jaro-Winkler alone rates shared prefixes too high ("SECLO" ~ "SECLOGEN"),
@@ -81,9 +87,17 @@ class MedicineMatcher(entries: List<MatchEntry>) {
      * Returns nothing unless the line holds a confident brand match (lines that only carry a generic name,
      * strength or other print are context, not names).
      */
-    fun matchOcrLine(line: String, nextLine: String?, context: String, fullText: String, limit: Int = 3): List<MatchCandidate> {
-        val own = TextNormalizer.brandTokens(line)
-        if (own.isEmpty() || own.all { it in genericWords || it in companyWords }) return emptyList()
+    fun matchOcrLine(line: String, nextLine: String?, context: String, fullText: String, limit: Int = 3): LineMatch? {
+        val fullTokens = TextNormalizer.brandTokens(fullText).toSet()
+        val genericsInPhoto = fullTokens.filter { it in genericWords }
+        val own = TextNormalizer.brandTokens(line).filter { t ->
+            // Scraps ("OM", "AH", "ES") match some of the ~23k short brand names by chance.
+            t.count(Char::isLetter) >= MIN_NAME_LETTERS &&
+                // The tail of a generic printed on the strip ("CETAMOL" from "PARACETAMOL") is not a brand. A generic's
+                // start is allowed: many brands are one (Fexo / Fexofenadine).
+                genericsInPhoto.none { g -> g.length > t.length && g.indexOf(t) > 0 }
+        }
+        if (own.isEmpty() || own.all { it in genericWords || it in companyWords }) return null
         val all = own + TextNormalizer.brandTokens(nextLine.orEmpty()).take(2)
         val windows = buildList {
             for (i in own.indices) for (len in 1..3) {
@@ -91,18 +105,44 @@ class MedicineMatcher(entries: List<MatchEntry>) {
                 add(all.subList(i, i + len).joinToString(" "))
             }
         }
-        val scored = scoreOcr(
-            windows, own, all,
-            textStrengths = TextNormalizer.strengths(context).map { it.key }.toSet(),
-            fullTokens = TextNormalizer.brandTokens(fullText).toSet(),
-            forms = formsMentioned("$context $fullText"),
-        )
-        val top = scored.firstOrNull() ?: return emptyList()
-        if (top.brandSim < LINE_ANCHOR_MIN) return emptyList()
-        return scored.take(limit).map { it.candidate }
+        val textStrengths = TextNormalizer.strengths(context).map { it.key }.toSet()
+        val scored = scoreOcr(windows, own, all, textStrengths, fullTokens, forms = formsMentioned("$context $fullText"))
+        // A strip prints its strength next to the brand: a name is confirmed when that strength is there. A
+        // near-exact brand with no readable strength is returned unconfirmed (the caller wants it seen twice).
+        val confirmed = scored.firstOrNull { s ->
+            s.brandSim >= LINE_ANCHOR_MIN && (
+                s.strengthMatched ||
+                    ((textStrengths.isEmpty() || s.entry.strengthKey == null) && s.brandSim >= NO_STRENGTH_MIN_SIM &&
+                        s.entry.brandKey.count(Char::isLetter) >= NO_STRENGTH_MIN_LETTERS)
+                )
+        }
+        val best = confirmed ?: scored.firstOrNull {
+            it.brandSim >= NO_STRENGTH_MIN_SIM && it.entry.brandKey.count(Char::isLetter) >= MIN_REPEAT_LETTERS
+        } ?: return null
+        return LineMatch((listOf(best) + scored.filter { it !== best }).take(limit).map { it.candidate }, confirmed != null)
     }
 
-    private class Scored(val entry: MatchEntry, val brandSim: Double, val allWordsSeen: Boolean, var score: Double) {
+    /**
+     * Brand-like words that match nothing in the list, e.g. a medicine missing from the catalog. A strip prints its
+     * brand alone on a line, several times; so a one-word line (5+ letters) seen at least twice that is not a generic,
+     * a company or a word from a line already matched counts as an unknown medicine name.
+     */
+    fun unknownNames(lines: List<String>, matchedLines: Collection<String>): List<String> {
+        val matchedWords = matchedLines.flatMap { TextNormalizer.brandTokens(it) }.toSet()
+        val counts = HashMap<String, Int>()
+        val shown = HashMap<String, String>()
+        for (line in lines) {
+            val toks = TextNormalizer.brandTokens(line)
+            val t = toks.singleOrNull() ?: continue
+            if (t.length < UNKNOWN_MIN_LETTERS || !t.all(Char::isLetter)) continue
+            if (t in genericWords || t in companyWords || t in matchedWords || t in PACK_WORDS) continue
+            counts[t] = (counts[t] ?: 0) + 1
+            shown.putIfAbsent(t, line.trim().trimEnd('®', '*', '.', ',').trim())
+        }
+        return counts.filterValues { it >= 2 }.keys.mapNotNull { shown[it] }
+    }
+
+    private class Scored(val entry: MatchEntry, val brandSim: Double, val allWordsSeen: Boolean, val strengthMatched: Boolean, var score: Double) {
         val candidate: MatchCandidate get() = MatchCandidate(entry.id, score.coerceIn(0.0, 1.0))
     }
 
@@ -132,7 +172,8 @@ class MedicineMatcher(entries: List<MatchEntry>) {
             }
         }
         val scored = pool.mapNotNull { e ->
-            var brandSim = (listOf(e.brandKey) + e.aliasKeys).maxOf { key -> windows.maxOf { spokenSimilarity(it, key) } }
+            // Short aliases ("es" for Ace) are for voice; on a photo they match stray letters.
+            var brandSim = (listOf(e.brandKey) + e.aliasKeys.filter { it.length >= 4 }).maxOf { key -> windows.maxOf { spokenSimilarity(it, key) } }
             // Multi-word brand: every word must be there, but tolerate OCR noise in each ("kNapa Rapfd").
             var allWordsSeen = false
             if (e.brandTokenList.size > 1) {
@@ -148,14 +189,14 @@ class MedicineMatcher(entries: List<MatchEntry>) {
             val company = if ((e.companyWord != null && e.companyWord in fullTokens) ||
                 (e.genericWord != null && e.genericWord in fullTokens)
             ) 1.0 else 0.0
+            val strengthMatched = e.strengthKey != null && e.strengthKey in textStrengths
             val score = if (textStrengths.isEmpty()) {
                 (0.6 * brandSim + 0.1 * company) / 0.7
             } else {
-                val strength = if (e.strengthKey != null && e.strengthKey in textStrengths) 1.0 else 0.0
-                0.6 * brandSim + 0.3 * strength + 0.1 * company
+                0.6 * brandSim + 0.3 * (if (strengthMatched) 1.0 else 0.0) + 0.1 * company
             }
             val formPenalty = if (e.form != null && e.form !in likelyForms) FORM_MISMATCH else 0.0
-            Scored(e, brandSim, allWordsSeen, (score - formPenalty).coerceIn(0.0, 1.0))
+            Scored(e, brandSim, allWordsSeen, strengthMatched, (score - formPenalty).coerceIn(0.0, 1.0))
         }
         // "Napa" is a prefix of "Napa Rapid": if the longer brand is seen as well, the shorter one must not win.
         for (a in scored) {
@@ -237,6 +278,17 @@ class MedicineMatcher(entries: List<MatchEntry>) {
         const val PHONETIC_SCORE = 0.84
         /** A line counts as a medicine name only with at least this brand similarity. */
         const val LINE_ANCHOR_MIN = 0.82
+        private const val MIN_NAME_LETTERS = 3
+        private const val NO_STRENGTH_MIN_SIM = 0.95
+        private const val NO_STRENGTH_MIN_LETTERS = 5
+        private const val MIN_REPEAT_LETTERS = 4
+        private const val UNKNOWN_MIN_LETTERS = 5
+        /** Words printed on many strips that are not medicine names. */
+        private val PACK_WORDS = setOf(
+            "PHARMACEUTICALS", "PHARMACEUTICAL", "LABORATORIES", "LIMITED", "TECHNOLOGY", "EQUIVALENT", "HEALTHCARE",
+            "INDUSTRIES", "MANUFACTURED", "PROTECT", "LIGHT", "MOISTURE", "CHILDREN", "STORE", "DOSAGE", "PHYSICIAN",
+            "DIRECTED", "TABLET", "TABLETS", "CAPSULE", "CAPSULES", "BLISTER",
+        )
         private const val WORD_MIN = 0.80
         private const val GENERIC_NAMED_FACTOR = 0.92
         private const val SPECIFIC_LEAD = 0.06

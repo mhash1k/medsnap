@@ -91,7 +91,9 @@ fun ScanScreen(onBack: () -> Unit, onRetake: () -> Unit, onAdded: (Long) -> Unit
     androidx.compose.runtime.LaunchedEffect(openBill) {
         val o = openBill ?: return@LaunchedEffect
         if (o.unrecognised > 0) {
-            android.widget.Toast.makeText(ctx, ctx.getString(R.string.scan_unrecognised, com.medsnap.app.util.Fmt.digits(o.unrecognised.toString(), bn)), android.widget.Toast.LENGTH_LONG).show()
+            val msg = if (o.unknownNames.isNotEmpty()) ctx.getString(R.string.scan_unknown_names, o.unknownNames.joinToString(", "))
+            else ctx.getString(R.string.scan_unrecognised, com.medsnap.app.util.Fmt.digits(o.unrecognised.toString(), bn))
+            android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
         }
         onAdded(o.billId)
     }

@@ -10,6 +10,7 @@ import com.medsnap.app.domain.model.Flag
 import com.medsnap.app.domain.model.MedicineKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -98,31 +99,54 @@ class MedicineMatcherTest {
     }
 
     @Test fun brandSplitOverTwoLines() {
-        assertEquals(20L, wide.matchOcrLine("Napa®", "Rapid", "Napa® Rapid Paracetamol 500 mg", "").first().id)
+        assertEquals(20L, wide.matchOcrLine("Napa®", "Rapid", "Napa® Rapid Paracetamol 500 mg", "")!!.candidates.first().id)
     }
 
     @Test fun garbledMultiWordBrand() {
-        assertEquals(20L, wide.matchOcrLine("kNapa\"Rapfd", null, "MAN kNapa\"Rapfd", "").first().id)
+        assertEquals(20L, wide.matchOcrLine("kNapa\"Rapfd", null, "MAN kNapa\"Rapfd Paracetamol 500 mg", "")!!.candidates.first().id)
     }
 
     @Test fun genericOnlyLineIsNotAName() {
-        assertTrue(wide.matchOcrLine("Paracetamol 500 mg", null, "Paracetamol 500 mg", "").isEmpty())
-        assertTrue(wide.matchOcrLine("Esomeprazole USP", "20 mg", "Sergel Esomeprazole USP 20 mg", "").isEmpty())
+        assertNull(wide.matchOcrLine("Paracetamol 500 mg", null, "Paracetamol 500 mg", ""))
+        assertNull(wide.matchOcrLine("Esomeprazole USP", "20 mg", "Sergel Esomeprazole USP 20 mg", ""))
     }
 
     @Test fun strengthComesFromNearbyLines() {
-        assertEquals(21L, wide.matchOcrLine("Sergel", "Esomeprazole USP", "Sergel Esomeprazole USP 20 mg", "").first().id)
-        assertEquals(22L, wide.matchOcrLine("Sergel", "Esomeprazole USP", "Sergel Esomeprazole USP 40 mg", "").first().id)
+        assertEquals(21L, wide.matchOcrLine("Sergel", "Esomeprazole USP", "Sergel Esomeprazole USP 20 mg", "")!!.candidates.first().id)
+        assertEquals(22L, wide.matchOcrLine("Sergel", "Esomeprazole USP", "Sergel Esomeprazole USP 40 mg", "")!!.candidates.first().id)
     }
 
     @Test fun twoMedicinesInOneBlockGiveTwoNames() {
-        // ML Kit returned these lines as one block in a real photo.
-        val lines = listOf("Sergel", "Esomeprazole USP", "20 mg", "Mig, Lic. Mig, Lic. No, 379 &119", "MAN", "kNapa\"Rapfd")
+        // ML Kit returned these lines as one block in a real photo; the Napa Rapid print next to it has its strength.
+        val lines = listOf("Sergel", "Esomeprazole USP", "20 mg", "Mig, Lic. Mig, Lic. No, 379 &119", "MAN", "kNapa\"Rapfd", "Paracetamol 500 mg")
         val full = lines.joinToString(" ")
         val ids = lines.indices.mapNotNull { i ->
             val ctx = lines.subList(maxOf(0, i - 1), minOf(lines.size, i + 4)).joinToString(" ")
-            wide.matchOcrLine(lines[i], lines.getOrNull(i + 1), ctx, full).firstOrNull()?.id
+            wide.matchOcrLine(lines[i], lines.getOrNull(i + 1), ctx, full)?.candidates?.firstOrNull()?.id
         }.toSet()
         assertEquals(setOf(21L, 20L), ids)
+    }
+
+    @Test fun strayPrintIsNotAMedicine() {
+        val full = "Napa Paracetamol 500 mg BEXIMCO PHARMA Mfg. Lic. No. 379 & 119"
+        // Two-letter scraps and short voice aliases ("es" for Ace).
+        assertNull(wide.matchOcrLine("eS", null, "eS 500 mg", full))
+        // The end of "PARACETAMOL" is not a brand.
+        assertNull(wide.matchOcrLine("cetamol", null, "cetamol 500 mg", full))
+        // A brand-like word with no matching strength nearby: Seclo needs 20 or 40 mg, the strip says 500 mg.
+        assertNull(wide.matchOcrLine("Secl", null, "Secl Paracetamol 500 mg", full))
+    }
+
+    @Test fun exactBrandWithoutStrengthIsUnconfirmed() {
+        val m = wide.matchOcrLine("Napa®", null, "Napa® BEXIMCO", "Napa BEXIMCO PHARMA")!!
+        assertEquals(1L, m.candidates.first().id)
+        assertFalse(m.confirmed)
+        assertTrue(wide.matchOcrLine("Napa", null, "Napa Paracetamol 500 mg", "")!!.confirmed)
+    }
+
+    @Test fun brandMissingFromTheListIsReported() {
+        val lines = listOf("Gefomag", "Magnesium Glycerophosphate BP 1 g", "Gefomag®", "NAVANA PHARMA", "Napa®", "Paracetamol 500 mg",
+            "Napa", "WITH ACTIZORB TECHNOLOGY", "WITH ACTIZORB TECHNOLOGY", "Opsonin", "Random")
+        assertEquals(listOf("Gefomag"), wide.unknownNames(lines, matchedLines = listOf("Napa®", "Napa")))
     }
 }

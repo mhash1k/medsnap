@@ -165,6 +165,7 @@
     <string name="scan_failed">ছবি পড়া যায়নি: %1$s</string>
     <string name="scan_meta">মডেল %1$s · %2$s মি.সে.</string>
     <string name="scan_result">স্ক্যানের ফল</string>
+    <string name="scan_unknown_names">ওষুধের তালিকায় নেই: %1$s। মেডিসিনে যোগ করে বিলে যোগ করুন।</string>
     <string name="scan_unrecognised">ছবির %1$sটি ওষুধ চেনা যায়নি। বিলে যোগ করে নিন।</string>
     <string name="scanning">স্ক্যান ও এআই</string>
     <string name="search">খুঁজুন</string>

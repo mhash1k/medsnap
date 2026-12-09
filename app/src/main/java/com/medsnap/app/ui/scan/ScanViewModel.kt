@@ -54,7 +54,8 @@ data class ScanLineUi(
     val lineTotal: Long get() = medicine?.let { PriceCalculator.linePrice(it.toInfo(), unit, quantity) } ?: 0
 }
 
-data class AddedToBill(val billId: Long, val unrecognised: Int)
+/** [unrecognised]: how many photo lines had no medicine; [unknownNames]: names read but not in the medicine list. */
+data class AddedToBill(val billId: Long, val unrecognised: Int, val unknownNames: List<String> = emptyList())
 
 sealed interface ScanUi {
     data object Loading : ScanUi
@@ -115,8 +116,8 @@ class ScanViewModel @Inject constructor(
                 // Go straight to the bill with whatever was recognised. If nothing was, stay here so
                 // the user can pick medicines by hand or retake.
                 if (!added && lines.any { it.medicine != null }) {
-                    val unrecognised = lines.count { it.medicine == null }
-                    _openBill.value = AddedToBill(addToBill(), unrecognised)
+                    val missing = lines.filter { it.medicine == null }
+                    _openBill.value = AddedToBill(addToBill(), missing.size, missing.mapNotNull { it.ai.ocrText?.takeIf { _ -> it.ai.candidates.isEmpty() } })
                 }
             } catch (e: Exception) {
                 _ui.value = ScanUi.Error(e.message ?: e.javaClass.simpleName)
@@ -232,7 +233,8 @@ class ScanViewModel @Inject constructor(
     fun addManually() {
         viewModelScope.launch {
             val s = _ui.value as? ScanUi.Ready ?: return@launch
-            _openBill.value = AddedToBill(addToBill(), s.lines.count { it.medicine == null })
+            val missing = s.lines.filter { it.medicine == null }
+            _openBill.value = AddedToBill(addToBill(), missing.size, missing.mapNotNull { it.ai.ocrText?.takeIf { _ -> it.ai.candidates.isEmpty() } })
         }
     }
 

@@ -10,6 +10,7 @@ object TextNormalizer {
         """\b(BATCH|B\.?\s?NO|LOT|MFG|MFD|EXP|EXPIRY|MANUFACTURED|RX\s?ONLY|MRP|PRICE|TK|TAKA|DAR|REG|DOSAGE|STORE|KEEP|USE\s?BEFORE)\b"""
     )
     private val dateRegex = Regex("""\b\d{1,2}[/.-]\d{2,4}\b""")
+    private val singleLetterPrefix = Regex("""\b([A-Z])-(?=[A-Z]{2})""")
     private val priceRegex = Regex("""(৳|TK\.?)\s?\d""")
 
     /** Words that describe the product but are never part of a brand. */
@@ -42,7 +43,11 @@ object TextNormalizer {
 
     /** Uppercase, strip symbols, keep letters/digits/./%; then fix OCR swaps inside brand-like words. */
     fun tokens(text: String): List<String> {
-        val cleaned = text.uppercase().replace(Regex("""[^A-Z0-9.%\s-]"""), " ").replace('-', ' ')
+        val cleaned = text.uppercase().replace(Regex("""[^A-Z0-9.%\s-]"""), " ")
+            // "D-Cetamol", "L-Amlo": keep the single letter with the word, or it is dropped and "CETAMOL" alone
+            // would match the end of "PARACETAMOL".
+            .replace(singleLetterPrefix, "$1")
+            .replace('-', ' ')
         val withoutStrength = strengthRegex.replace(cleaned, " ")
         return withoutStrength.split(Regex("""\s+"""))
             .map { it.trim('.') }
