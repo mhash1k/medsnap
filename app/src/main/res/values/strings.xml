@@ -165,6 +165,7 @@
     <string name="scan_failed">Could not read the photo: %1$s</string>
     <string name="scan_meta">Model %1$s · %2$s ms</string>
     <string name="scan_result">Scan result</string>
+    <string name="scan_unknown_names">Not in your medicine list: %1$s. Add it in Medicines, then add it to the bill.</string>
     <string name="scan_unrecognised">%1$s medicine(s) in the photo were not recognised. Add them on the bill.</string>
     <string name="scanning">Scanning and AI</string>
     <string name="search">Search</string>
