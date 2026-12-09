@@ -54,6 +54,8 @@ data class ScanLineUi(
     val lineTotal: Long get() = medicine?.let { PriceCalculator.linePrice(it.toInfo(), unit, quantity) } ?: 0
 }
 
+data class AddedToBill(val billId: Long, val unrecognised: Int)
+
 sealed interface ScanUi {
     data object Loading : ScanUi
     data class Error(val message: String) : ScanUi
@@ -68,7 +70,7 @@ sealed interface ScanUi {
 
 @HiltViewModel
 class ScanViewModel @Inject constructor(
-    savedState: SavedStateHandle,
+    private val savedState: SavedStateHandle,
     private val scan: ScanPhotoUseCase,
     private val matcher: MatcherProvider,
     private val medicines: MedicineRepository,
@@ -78,9 +80,18 @@ class ScanViewModel @Inject constructor(
     private val settings: SettingsStore,
 ) : ViewModel() {
     private val path: String = savedState.get<String>("path").orEmpty()
+    /** The bill to add to; [NEW_BILL] means create a new bill (scans started from Home). */
+    private var billId: Long = savedState.get<Long>("billId") ?: NEW_BILL
     private val _ui = MutableStateFlow<ScanUi>(ScanUi.Loading)
     val ui: StateFlow<ScanUi> = _ui
-    private var added = false
+    /** Survives process death so a restored screen never adds the same photo twice. */
+    private var added: Boolean
+        get() = savedState.get<Boolean>(KEY_ADDED) == true
+        set(v) { savedState[KEY_ADDED] = v }
+
+    /** Set once the recognised medicines are in a bill: the screen opens that bill. */
+    private val _openBill = MutableStateFlow<AddedToBill?>(null)
+    val openBill: StateFlow<AddedToBill?> = _openBill
     private var keepPhoto = true
 
     init { run(null) }
@@ -101,6 +112,12 @@ class ScanViewModel @Inject constructor(
                 }
                 val cands = out.lines.flatMap { l -> l.candidates.map { it.id } }.distinct().mapNotNull { snap.medicines[it] }.associateBy { it.id }
                 _ui.value = ScanUi.Ready(out, image, lines, blurry, cands)
+                // Go straight to the bill with whatever was recognised. If nothing was, stay here so
+                // the user can pick medicines by hand or retake.
+                if (!added && lines.any { it.medicine != null }) {
+                    val unrecognised = lines.count { it.medicine == null }
+                    _openBill.value = AddedToBill(addToBill(), unrecognised)
+                }
             } catch (e: Exception) {
                 _ui.value = ScanUi.Error(e.message ?: e.javaClass.simpleName)
             }
@@ -180,11 +197,12 @@ class ScanViewModel @Inject constructor(
 
     fun remove(key: Int) = _ui.update { s -> if (s is ScanUi.Ready) s.copy(lines = s.lines.filterNot { it.key == key }) else s }
 
-    /** Adds every line that has a medicine to the active draft; yellow lines still block Confirm there. */
-    suspend fun addToDraft(): Int {
-        val s = _ui.value as? ScanUi.Ready ?: return 0
-        val billId = drafts.ensureActive()
-        var n = 0
+    /** Adds every line that has a medicine to the bill (creating it if needed) and returns its id; yellow lines still block Confirm there. */
+    suspend fun addToBill(): Long {
+        val s = _ui.value as? ScanUi.Ready ?: return billId
+        if (added) return billId
+        added = true
+        if (billId <= 0) billId = drafts.newDraft().also { savedState["billId"] = it }
         val corrections = mutableListOf<CorrectedLine>()
         for (l in s.lines) {
             val m = l.medicine ?: continue
@@ -194,7 +212,6 @@ class ScanViewModel @Inject constructor(
                 candidates = l.ai.candidates.map { it.id }, scanId = s.output.scanId, ocrText = l.ai.ocrText,
                 detectedCount = l.ai.detectedCount, confidence = l.ai.nameScore, isBox = l.isBox && !l.boxChipChosen,
             )
-            n++
             if (l.ai.medicineId != m.id && l.ai.ocrText != null) {
                 TextNormalizer.brandTokens(l.ai.ocrText).take(2).joinToString(" ").takeIf { it.isNotBlank() }?.let {
                     medicines.learnAlias(m.id, it, AliasSource.OCR)
@@ -208,8 +225,20 @@ class ScanViewModel @Inject constructor(
             )
         }
         if (settings.current().collectTrainingData) logger.log(s.output.scanId, corrections)
-        added = true
-        return n
+        return billId
+    }
+
+    /** Opens the bill from the review screen (used when nothing was recognised automatically). */
+    fun addManually() {
+        viewModelScope.launch {
+            val s = _ui.value as? ScanUi.Ready ?: return@launch
+            _openBill.value = AddedToBill(addToBill(), s.lines.count { it.medicine == null })
+        }
+    }
+
+    companion object {
+        const val NEW_BILL = -1L
+        private const val KEY_ADDED = "scan_added"
     }
 
     override fun onCleared() {

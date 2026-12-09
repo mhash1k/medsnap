@@ -6,8 +6,12 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.media.ExifInterface
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -30,12 +34,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,7 +80,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.Executors
 import javax.inject.Inject
@@ -124,12 +133,44 @@ private fun saveCapture(context: Context, image: ImageProxy): String {
         val m = Matrix().apply { postRotate(rotation.toFloat()) }
         bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
     }
+    return saveScanBitmap(context, bmp)
+}
+
+private fun saveScanBitmap(context: Context, bmp: Bitmap): String {
     val dir = File(context.filesDir, "scans").apply { mkdirs() }
     val file = File(dir, "scan_${System.currentTimeMillis()}.jpg")
     file.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
     bmp.recycle()
     return file.absolutePath
 }
+
+/** Copies a gallery photo into the scans folder, upright and at most [MAX_GALLERY_SIDE] px on its long side. */
+private fun saveFromGallery(context: Context, uri: Uri): String {
+    val cr = context.contentResolver
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > MAX_GALLERY_SIDE) sample *= 2
+    var bmp = cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
+        ?: error("Cannot read image")
+    val orientation = runCatching {
+        cr.openInputStream(uri)?.use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
+    }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
+    val rotation = when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+        else -> 0f
+    }
+    if (rotation != 0f) {
+        val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rotation) }, true)
+        if (rotated !== bmp) bmp.recycle()
+        bmp = rotated
+    }
+    return saveScanBitmap(context, bmp)
+}
+
+private const val MAX_GALLERY_SIDE = 4096
 
 @Composable
 fun CameraScreen(onCaptured: (String) -> Unit, onBack: () -> Unit, vm: CameraViewModel = hiltViewModel()) {
@@ -138,13 +179,39 @@ fun CameraScreen(onCaptured: (String) -> Unit, onBack: () -> Unit, vm: CameraVie
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     LaunchedEffect(Unit) { if (!granted) launcher.launch(Manifest.permission.CAMERA) }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        if (granted) CameraContent(vm, onCaptured) else {
-            Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(stringResource(R.string.camera_permission), color = Color.White)
-                Button(shape = MsBtnShape, onClick = { launcher.launch(Manifest.permission.CAMERA) }) { Text(stringResource(R.string.grant)) }
+    // Scan a photo that is already on the phone instead of taking one. No storage permission is needed.
+    val scope = rememberCoroutineScope()
+    var importing by remember { mutableStateOf(false) }
+    var importFailed by remember { mutableStateOf(false) }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            importing = true
+            importFailed = false
+            scope.launch {
+                val path = withContext(Dispatchers.IO) { runCatching { saveFromGallery(ctx, uri) }.getOrNull() }
+                importing = false
+                if (path != null) onCaptured(path) else importFailed = true
             }
         }
+    }
+    val pickFromGallery = { if (!importing) gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        if (granted) CameraContent(vm, onCaptured, pickFromGallery) else {
+            Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(stringResource(R.string.camera_permission), color = Color.White)
+                Button(shape = MsBtnShape, onClick = { launcher.launch(Manifest.permission.CAMERA) }) { Text(stringResource(R.string.grant)) }
+                OutlinedButton(shape = MsBtnShape, onClick = pickFromGallery) {
+                    Icon(Icons.Outlined.PhotoLibrary, null, tint = Color.White)
+                    Text(stringResource(R.string.gallery), color = Color.White, modifier = Modifier.padding(start = 8.dp))
+                }
+            }
+        }
+        if (importing) CircularProgressIndicator(Modifier.align(Alignment.Center))
+        if (importFailed) Text(
+            stringResource(R.string.gallery_failed), color = Color.Black,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 140.dp).background(FlagColors.yellow).padding(horizontal = 12.dp, vertical = 6.dp),
+        )
         IconButton(onClick = onBack, modifier = Modifier.padding(8.dp).background(Color.Black.copy(alpha = 0.4f), CircleShape)) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White)
         }
@@ -152,7 +219,7 @@ fun CameraScreen(onCaptured: (String) -> Unit, onBack: () -> Unit, vm: CameraVie
 }
 
 @Composable
-private fun CameraContent(vm: CameraViewModel, onCaptured: (String) -> Unit) {
+private fun CameraContent(vm: CameraViewModel, onCaptured: (String) -> Unit, onGallery: () -> Unit) {
     val ctx = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val quality by vm.quality.collectAsStateWithLifecycle()
@@ -209,32 +276,40 @@ private fun CameraContent(vm: CameraViewModel, onCaptured: (String) -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 FilterChip(selected = oneMedicine, onClick = vm::toggleOneMedicine, label = { Text(stringResource(R.string.one_medicine_mode), color = Color.White) })
             }
-            Surface(
-                onClick = {
-                    if (!busy) {
-                    busy = true
-                    imageCapture.takePicture(worker, object : ImageCapture.OnImageCapturedCallback() {
-                        override fun onCaptureSuccess(image: ImageProxy) {
-                            val path = runCatching { saveCapture(ctx, image) }.getOrNull()
-                            ContextCompat.getMainExecutor(ctx).execute {
-                                busy = false
-                                if (path != null) onCaptured(path) else error = true
-                            }
-                        }
-
-                        override fun onError(exception: ImageCaptureException) {
-                            ContextCompat.getMainExecutor(ctx).execute { busy = false; error = true }
-                        }
-                    })
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    IconButton(onClick = onGallery, modifier = Modifier.size(56.dp).background(Color.White.copy(alpha = 0.18f), CircleShape)) {
+                        Icon(Icons.Outlined.PhotoLibrary, stringResource(R.string.gallery), tint = Color.White)
                     }
-                },
-                shape = CircleShape,
-                color = Color.White,
-                modifier = Modifier.padding(top = 8.dp).size(84.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (busy) CircularProgressIndicator() else Text(stringResource(R.string.shutter), style = MaterialTheme.typography.labelLarge, color = Color.Black)
                 }
+                Surface(
+                    onClick = {
+                        if (!busy) {
+                        busy = true
+                        imageCapture.takePicture(worker, object : ImageCapture.OnImageCapturedCallback() {
+                            override fun onCaptureSuccess(image: ImageProxy) {
+                                val path = runCatching { saveCapture(ctx, image) }.getOrNull()
+                                ContextCompat.getMainExecutor(ctx).execute {
+                                    busy = false
+                                    if (path != null) onCaptured(path) else error = true
+                                }
+                            }
+
+                            override fun onError(exception: ImageCaptureException) {
+                                ContextCompat.getMainExecutor(ctx).execute { busy = false; error = true }
+                            }
+                        })
+                        }
+                    },
+                    shape = CircleShape,
+                    color = Color.White,
+                    modifier = Modifier.padding(top = 8.dp).size(84.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (busy) CircularProgressIndicator() else Text(stringResource(R.string.shutter), style = MaterialTheme.typography.labelLarge, color = Color.Black)
+                    }
+                }
+                Box(Modifier.weight(1f))
             }
         }
     }

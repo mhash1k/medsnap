@@ -37,7 +37,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,12 +80,21 @@ import com.medsnap.app.ui.components.num
 import com.medsnap.app.ui.components.unitLabel
 import com.medsnap.app.ui.medicines.QuickAddDialog
 import com.medsnap.app.ui.theme.FlagColors
-import kotlinx.coroutines.launch
 
 @Composable
-fun ScanScreen(onBack: () -> Unit, onRetake: () -> Unit, onAdded: (Int) -> Unit, vm: ScanViewModel = hiltViewModel()) {
+fun ScanScreen(onBack: () -> Unit, onRetake: () -> Unit, onAdded: (Long) -> Unit, vm: ScanViewModel = hiltViewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
+    val openBill by vm.openBill.collectAsStateWithLifecycle()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val bn = LocalBangla.current
+    // As soon as the photo's medicines are in a bill, open the bill.
+    androidx.compose.runtime.LaunchedEffect(openBill) {
+        val o = openBill ?: return@LaunchedEffect
+        if (o.unrecognised > 0) {
+            android.widget.Toast.makeText(ctx, ctx.getString(R.string.scan_unrecognised, com.medsnap.app.util.Fmt.digits(o.unrecognised.toString(), bn)), android.widget.Toast.LENGTH_LONG).show()
+        }
+        onAdded(o.billId)
+    }
     var searchFor by remember { mutableStateOf<Int?>(null) }
     var quickAddFor by remember { mutableStateOf<Pair<Int, String?>?>(null) }
 
@@ -144,10 +152,10 @@ fun ScanScreen(onBack: () -> Unit, onRetake: () -> Unit, onAdded: (Int) -> Unit,
                     item {
                         Button(
                             shape = MsBtnShape,
-                            onClick = { scope.launch { onAdded(vm.addToDraft()) } },
-                            enabled = canAdd,
+                            onClick = vm::addManually,
+                            enabled = canAdd && openBill == null,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp).heightIn(min = 52.dp),
-                        ) { Text(stringResource(R.string.add_to_draft)) }
+                        ) { Text(stringResource(R.string.add_to_bill)) }
                     }
                 }
             }

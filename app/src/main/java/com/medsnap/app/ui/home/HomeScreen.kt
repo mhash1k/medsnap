@@ -234,7 +234,8 @@ fun HomeScreen(
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ActionPrimary(
                     Icons.Outlined.PhotoCamera, stringResource(R.string.scan_medicines), stringResource(R.string.scan_medicines_sub),
-                    onClick = { scope.launch { onTakePhoto(vm.ensureDraft()) } },
+                    // A photo from Home always starts a new bill (created once something is recognised).
+                    onClick = { onTakePhoto(com.medsnap.app.ui.scan.ScanViewModel.NEW_BILL) },
                     modifier = Modifier.weight(1.15f).fillMaxHeight(),
                 )
                 Column(Modifier.weight(0.85f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(9.dp)) {

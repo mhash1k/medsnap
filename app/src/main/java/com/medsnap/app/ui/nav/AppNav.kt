@@ -176,7 +176,7 @@ fun AppNav(setupDone: Boolean, shopName: String, openOnStart: String?, onLanguag
                 ScanScreen(
                     onBack = { nav.popBackStack() },
                     onRetake = { nav.navigate(Routes.camera(billId)) { popUpTo("scan/{billId}?path={path}") { inclusive = true } } },
-                    onAdded = { nav.navigate(Routes.bill(billId)) { popUpTo("scan/{billId}?path={path}") { inclusive = true } } },
+                    onAdded = { id -> nav.navigate(Routes.bill(id)) { popUpTo("scan/{billId}?path={path}") { inclusive = true } } },
                 )
             }
             composable(
