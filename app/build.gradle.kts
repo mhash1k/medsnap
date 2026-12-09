@@ -7,11 +7,11 @@ plugins {
 }
 
 android {
-    namespace = "com.pharmabill.app"
+    namespace = "com.medsnap.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.pharmabill.app"
+        applicationId = "com.medsnap.app"
         minSdk = 26
         targetSdk = 35
         versionCode = 1

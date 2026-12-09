@@ -6,7 +6,7 @@
     <string name="add_to_bill">বিলে যোগ করুন</string>
     <string name="add_to_draft">ড্রাফটে যোগ করুন</string>
     <string name="added_item">যোগ হয়েছে: %1$s</string>
-    <string name="app_name">ফার্মাবিল</string>
+    <string name="app_name">MedSnap</string>
     <string name="app_version">ভার্সন %1$s</string>
     <string name="back">পিছনে</string>
     <string name="backup_done">ব্যাকআপ সংরক্ষিত হয়েছে</string>
@@ -153,7 +153,7 @@
     <string name="reset_defaults">ডিফল্টে ফেরান</string>
     <string name="restore">রিস্টোর</string>
     <string name="restore_confirm">এটি বর্তমান সব ডাটা ব্যাকআপ দিয়ে বদলে দেবে এবং অ্যাপ আবার চালু হবে। চালিয়ে যাবেন?</string>
-    <string name="restore_failed">এই ফাইলটি ফার্মাবিল ব্যাকআপ নয়</string>
+    <string name="restore_failed">এই ফাইলটি MedSnap ব্যাকআপ নয়</string>
     <string name="restore_from_file">ফাইল থেকে রিস্টোর</string>
     <string name="restore_hint">অ্যাপ আবার ইনস্টল করার পর এই স্ক্রিনে এসে ব্যাকআপ ফাইল বেছে নিন।</string>
     <string name="retake">আবার তুলুন</string>
