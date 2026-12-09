@@ -38,6 +38,9 @@ interface MedicineDao {
     @Insert
     suspend fun insert(m: MedicineEntity): Long
 
+    @Insert
+    suspend fun insertAll(list: List<MedicineEntity>): List<Long>
+
     @Update
     suspend fun update(m: MedicineEntity)
 
@@ -55,6 +58,9 @@ interface MedicineDao {
 
     @Query("SELECT COUNT(*) FROM medicine WHERE needs_stock_entry = 1")
     fun observeNeedsStockCount(): Flow<Int>
+
+    @Query("UPDATE medicine SET low_stock_threshold = :threshold WHERE id = :id")
+    suspend fun setLowStockThreshold(id: Long, threshold: Long)
 
     @Query("UPDATE medicine SET stock_qty = :qty, needs_stock_entry = :needs, updated_at = :now WHERE id = :id")
     suspend fun setStock(id: Long, qty: Long, needs: Boolean, now: Long)

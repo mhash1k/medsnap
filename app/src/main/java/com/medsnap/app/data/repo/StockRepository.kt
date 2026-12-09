@@ -3,6 +3,7 @@ package com.medsnap.app.data.repo
 import androidx.room.withTransaction
 import com.medsnap.app.data.db.AppDatabase
 import com.medsnap.app.data.db.entities.StockMovementEntity
+import com.medsnap.app.domain.model.MedicineKind
 import com.medsnap.app.domain.model.MovementReason
 import com.medsnap.app.domain.stock.StockLedger
 import com.medsnap.app.domain.stock.StockState
@@ -31,6 +32,10 @@ class StockRepository @Inject constructor(private val db: AppDatabase) {
     private suspend fun changeInTx(medicineId: Long, delta: Long, reason: MovementReason, note: String?): StockState? {
         val m = db.medicineDao().get(medicineId) ?: return null
         val now = System.currentTimeMillis()
+        // First time the shop stocks a catalog medicine: start low-stock alerts at 2 strips / 2 units.
+        if (m.lowStockThreshold == 0L && reason != MovementReason.SALE && m.stockQty + delta > 0) {
+            db.medicineDao().setLowStockThreshold(medicineId, if (m.kind == MedicineKind.STRIP) m.piecesPerStrip.toLong() * 2 else 2L)
+        }
         db.stockMovementDao().insert(StockMovementEntity(medicineId = medicineId, change = delta, reason = reason, note = note?.ifBlank { null }, createdAt = now))
         val s = StockLedger.apply(StockState(m.stockQty, m.needsStockEntry), delta)
         db.medicineDao().setStock(medicineId, s.quantity, s.needsStockEntry, now)

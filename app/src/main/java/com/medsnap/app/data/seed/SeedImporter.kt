@@ -37,19 +37,21 @@ class SeedImporter @Inject constructor(
             val rows = context.assets.open("seed/medicines.csv").bufferedReader(Charsets.UTF_8).use { SeedCsv.parse(it.readLines()) }
             db.withTransaction {
                 val dao = db.medicineDao()
+                // ~23k medicines: look them up in memory and insert in one batch instead of one query each.
+                val existingByKey = dao.getAll().associateBy { Triple(it.brand, it.strength, it.form.name) }
+                val toInsert = mutableListOf<Pair<MedicineEntity, List<String>>>()
                 for (r in rows) {
-                    val existing = dao.find(r.brand, r.strength, r.form.name)
+                    val existing = existingByKey[Triple(r.brand, r.strength, r.form.name)]
                     if (existing == null) {
-                        val id = dao.insert(
-                            MedicineEntity(
-                                brand = r.brand, generic = r.generic, strength = r.strength, form = r.form, kind = r.kind,
-                                company = r.company, piecesPerStrip = r.piecesPerStrip, stripsPerBox = r.stripsPerBox,
-                                stripPrice = r.stripPrice, unitPrice = r.unitPrice, banglaName = r.banglaName,
-                                lowStockThreshold = if (r.kind.name == "STRIP") r.piecesPerStrip.toLong() * 2 else 2,
-                                priceVerified = r.priceVerified,
-                            ),
-                        )
-                        r.voiceAliases.forEach { db.aliasDao().insert(MedicineAliasEntity(medicineId = id, alias = it, source = AliasSource.MANUAL)) }
+                        toInsert += MedicineEntity(
+                            brand = r.brand, generic = r.generic, strength = r.strength, form = r.form, kind = r.kind,
+                            company = r.company, piecesPerStrip = r.piecesPerStrip, stripsPerBox = r.stripsPerBox,
+                            stripPrice = r.stripPrice, unitPrice = r.unitPrice, banglaName = r.banglaName,
+                            // No low-stock alert for catalog medicines the shop has never stocked; the first
+                            // stock entry sets the usual threshold (StockRepository).
+                            lowStockThreshold = 0,
+                            priceVerified = r.priceVerified,
+                        ) to r.voiceAliases
                     } else if (!existing.isUserAdded) {
                         val keepPrices = existing.priceVerified
                         dao.update(
@@ -68,6 +70,10 @@ class SeedImporter @Inject constructor(
                         }
                     }
                 }
+                val ids = dao.insertAll(toInsert.map { it.first })
+                ids.forEachIndexed { i, id ->
+                    toInsert[i].second.forEach { db.aliasDao().insert(MedicineAliasEntity(medicineId = id, alias = it, source = AliasSource.MANUAL)) }
+                }
                 meta.put(AppMetaEntity(KEY_SEED_VERSION, SEED_VERSION.toString()))
             }
         } finally {
@@ -76,7 +82,8 @@ class SeedImporter @Inject constructor(
     }
 
     companion object {
-        const val SEED_VERSION = 1
+        /** 2: full Bangladesh catalog (~23k medicines). */
+        const val SEED_VERSION = 2
         const val KEY_SEED_VERSION = "seed_version"
         const val KEY_LAST_BACKUP = "last_backup"
     }

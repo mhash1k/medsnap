@@ -36,7 +36,7 @@ class MatcherProvider @Inject constructor(
                 val entries = meds.map { m ->
                     MatchEntry(
                         id = m.id, brand = m.brand, strength = m.strength, generic = m.generic, company = m.company,
-                        kind = m.kind, banglaName = m.banglaName, aliases = byMed[m.id].orEmpty().map { it.alias },
+                        kind = m.kind, banglaName = m.banglaName, aliases = byMed[m.id].orEmpty().map { it.alias }, form = m.form,
                     )
                 }
                 Snapshot(MedicineMatcher(entries), meds.associateBy { it.id })
