@@ -1,6 +1,7 @@
 package com.medsnap.app.ai.match
 
 import com.medsnap.app.ai.ocr.TextNormalizer
+import com.medsnap.app.domain.model.MedicineForm
 import com.medsnap.app.domain.model.MedicineKind
 
 data class MatchEntry(
@@ -12,6 +13,7 @@ data class MatchEntry(
     val kind: MedicineKind,
     val banglaName: String? = null,
     val aliases: List<String> = emptyList(),
+    val form: MedicineForm? = null,
 ) {
     internal val brandTokenList: List<String> = TextNormalizer.brandTokens(brand)
     internal val brandKey: String = brandTokenList.joinToString(" ")
@@ -31,7 +33,9 @@ data class MatchCandidate(val id: Long, val score: Double)
 
 /**
  * In-memory fuzzy index over all medicines.
- * OCR score = 0.6 x brand similarity (Jaro-Winkler) + 0.3 x strength match + 0.1 x company/generic match.
+ * OCR score = 0.6 x brand similarity + 0.3 x strength match + 0.1 x company/generic match. Brand similarity is the
+ * mean of Jaro-Winkler and edit similarity: Jaro-Winkler alone rates shared prefixes too high ("SECLO" ~ "SECLOGEN"),
+ * which matters with ~23k brands.
  * When the text has no strength at all the strength weight is dropped and the rest is rescaled.
  */
 class MedicineMatcher(entries: List<MatchEntry>) {
@@ -48,6 +52,9 @@ class MedicineMatcher(entries: List<MatchEntry>) {
     /** Every word that appears in some generic name (PARACETAMOL, ESOMEPRAZOLE, ...). */
     private val genericWords: Set<String> = entries.flatMap { TextNormalizer.brandTokens(it.generic) }.toSet()
 
+    /** First word of every company name (BEXIMCO, SQUARE, ...): printed on packs but never a medicine name alone. */
+    private val companyWords: Set<String> = entries.mapNotNull { it.companyWord }.toSet()
+
     val size: Int get() = all.size
 
     fun entry(id: Long): MatchEntry? = byId[id]
@@ -63,6 +70,7 @@ class MedicineMatcher(entries: List<MatchEntry>) {
             windows = windows(tokens, 3), ownTokens = tokens, allTokens = tokens,
             textStrengths = TextNormalizer.strengths(blockText).map { it.key }.toSet(),
             fullTokens = TextNormalizer.brandTokens(fullText).toSet(),
+            forms = formsMentioned(fullText),
         ).take(limit).map { it.candidate }
     }
 
@@ -75,7 +83,7 @@ class MedicineMatcher(entries: List<MatchEntry>) {
      */
     fun matchOcrLine(line: String, nextLine: String?, context: String, fullText: String, limit: Int = 3): List<MatchCandidate> {
         val own = TextNormalizer.brandTokens(line)
-        if (own.isEmpty() || own.all { it in genericWords }) return emptyList()
+        if (own.isEmpty() || own.all { it in genericWords || it in companyWords }) return emptyList()
         val all = own + TextNormalizer.brandTokens(nextLine.orEmpty()).take(2)
         val windows = buildList {
             for (i in own.indices) for (len in 1..3) {
@@ -87,6 +95,7 @@ class MedicineMatcher(entries: List<MatchEntry>) {
             windows, own, all,
             textStrengths = TextNormalizer.strengths(context).map { it.key }.toSet(),
             fullTokens = TextNormalizer.brandTokens(fullText).toSet(),
+            forms = formsMentioned("$context $fullText"),
         )
         val top = scored.firstOrNull() ?: return emptyList()
         if (top.brandSim < LINE_ANCHOR_MIN) return emptyList()
@@ -108,7 +117,11 @@ class MedicineMatcher(entries: List<MatchEntry>) {
         allTokens: List<String>,
         textStrengths: Set<String>,
         fullTokens: Set<String>,
+        forms: Set<MedicineForm>,
     ): List<Scored> {
+        // Same brand and strength often exists as tablet, suppository, syrup... Prefer the form printed on the
+        // pack; with no form word, a photo is most likely a tablet or capsule strip.
+        val likelyForms = forms.ifEmpty { setOf(MedicineForm.TABLET, MedicineForm.CAPSULE) }
         val pool: Collection<MatchEntry> = if (all.size <= FULL_SCAN_MAX) all else LinkedHashSet<MatchEntry>().apply {
             for (w in windows) {
                 // Also index by the 2nd letter: OCR often adds a stray first character ("kNapa").
@@ -119,12 +132,12 @@ class MedicineMatcher(entries: List<MatchEntry>) {
             }
         }
         val scored = pool.mapNotNull { e ->
-            var brandSim = (listOf(e.brandKey) + e.aliasKeys).maxOf { key -> windows.maxOf { JaroWinkler.similarity(it, key) } }
+            var brandSim = (listOf(e.brandKey) + e.aliasKeys).maxOf { key -> windows.maxOf { spokenSimilarity(it, key) } }
             // Multi-word brand: every word must be there, but tolerate OCR noise in each ("kNapa Rapfd").
             var allWordsSeen = false
             if (e.brandTokenList.size > 1) {
-                val first = ownTokens.maxOf { JaroWinkler.similarity(it, e.brandTokenList[0]) }
-                val rest = e.brandTokenList.drop(1).map { bt -> allTokens.maxOf { JaroWinkler.similarity(it, bt) } }
+                val first = ownTokens.maxOf { spokenSimilarity(it, e.brandTokenList[0]) }
+                val rest = e.brandTokenList.drop(1).map { bt -> allTokens.maxOf { spokenSimilarity(it, bt) } }
                 if (first >= WORD_MIN && rest.all { it >= WORD_MIN }) {
                     allWordsSeen = true
                     brandSim = maxOf(brandSim, (rest + first).average())
@@ -141,7 +154,8 @@ class MedicineMatcher(entries: List<MatchEntry>) {
                 val strength = if (e.strengthKey != null && e.strengthKey in textStrengths) 1.0 else 0.0
                 0.6 * brandSim + 0.3 * strength + 0.1 * company
             }
-            Scored(e, brandSim, allWordsSeen, score.coerceIn(0.0, 1.0))
+            val formPenalty = if (e.form != null && e.form !in likelyForms) FORM_MISMATCH else 0.0
+            Scored(e, brandSim, allWordsSeen, (score - formPenalty).coerceIn(0.0, 1.0))
         }
         // "Napa" is a prefix of "Napa Rapid": if the longer brand is seen as well, the shorter one must not win.
         for (a in scored) {
@@ -155,6 +169,9 @@ class MedicineMatcher(entries: List<MatchEntry>) {
             .groupBy { it.entry.id }.map { (_, v) -> v.maxBy { it.score } }
             .sortedWith(compareByDescending<Scored> { it.score }.thenByDescending { it.entry.brandTokenList.size }.thenBy { it.entry.id })
     }
+
+    private fun formsMentioned(text: String): Set<MedicineForm> =
+        TextNormalizer.tokens(text).mapNotNullTo(HashSet()) { FORM_WORDS[it] }
 
     private fun ocrSwapLetters(c: Char): List<Char> = when (c) {
         'O' -> listOf('0'); 'I' -> listOf('L', '1'); 'L' -> listOf('I'); 'S' -> listOf('5'); else -> emptyList()
@@ -219,11 +236,21 @@ class MedicineMatcher(entries: List<MatchEntry>) {
         /** Phonetic-only matches stay below the green threshold so staff confirm them. */
         const val PHONETIC_SCORE = 0.84
         /** A line counts as a medicine name only with at least this brand similarity. */
-        const val LINE_ANCHOR_MIN = 0.85
+        const val LINE_ANCHOR_MIN = 0.82
         private const val WORD_MIN = 0.80
         private const val GENERIC_NAMED_FACTOR = 0.92
         private const val SPECIFIC_LEAD = 0.06
         private const val FULL_SCAN_MAX = 3000
+        private const val FORM_MISMATCH = 0.06
+        private val FORM_WORDS = mapOf(
+            "TABLET" to MedicineForm.TABLET, "TABLETS" to MedicineForm.TABLET, "TAB" to MedicineForm.TABLET,
+            "CAPSULE" to MedicineForm.CAPSULE, "CAPSULES" to MedicineForm.CAPSULE, "CAP" to MedicineForm.CAPSULE,
+            "SYRUP" to MedicineForm.SYRUP, "SUSPENSION" to MedicineForm.SYRUP,
+            "INJECTION" to MedicineForm.INJECTION, "INJ" to MedicineForm.INJECTION, "VIAL" to MedicineForm.INJECTION, "AMPOULE" to MedicineForm.INJECTION,
+            "CREAM" to MedicineForm.CREAM, "OINTMENT" to MedicineForm.CREAM, "GEL" to MedicineForm.CREAM,
+            "DROP" to MedicineForm.DROPS, "DROPS" to MedicineForm.DROPS,
+            "SUPPOSITORY" to MedicineForm.OTHER, "SUPPOSITORIES" to MedicineForm.OTHER, "SACHET" to MedicineForm.OTHER, "INHALER" to MedicineForm.OTHER,
+        )
 
         fun spokenSimilarity(a: String, b: String): Double {
             if (a == b) return 1.0

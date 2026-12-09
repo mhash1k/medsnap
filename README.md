@@ -69,8 +69,11 @@ ml/            Colab notebook, dataset yaml, labelling guide
 
 Choices made where the blueprint left something open:
 
-- **Prices in the seed are placeholders.** All 210 rows have `price_verified=false`, so a "check price" badge shows until the
-  owner edits the medicine. The medicine list is hand-made, not from a licensed source.
+- **Medicine catalog (~22.9k medicines).** `assets/seed/medicines.csv` holds every brand in the "Assorted Medicine Dataset of
+  Bangladesh" (21,714 MedEx listings, 2022; listed as CC0) merged with 210 hand-made rows that carry Bangla names and voice
+  aliases. Rebuild it with `python3 tools/build_seed.py medicine.csv`. Prices are the dataset's 2022 MRPs and pieces per strip
+  are guessed from the pack size, so every row has `price_verified=false` and shows "check price" until the owner confirms it.
+  Catalog medicines get no low-stock alert until the shop first stocks them.
 - **Money** is `Long` paisa everywhere. Percent discounts are stored in basis points (500 = 5 %). The bill total is rounded
   to the nearest Taka, half up.
 - **Loose pieces pricing:** a pieces line is charged as full strips at strip price plus the rest at piece price

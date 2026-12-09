@@ -79,11 +79,14 @@ class StockAndSeedTest {
 }
 
 class SeedFileTest {
-    @Test fun bundledSeedHasAbout200MedicinesWithPrices() {
+    @Test fun bundledSeedHasTheFullCatalog() {
         val f = listOf("src/main/assets/seed/medicines.csv", "app/src/main/assets/seed/medicines.csv").map { java.io.File(it) }.first { it.exists() }
         val rows = SeedCsv.parse(f.readLines(Charsets.UTF_8))
-        assertTrue(rows.size >= 200)
-        assertTrue(rows.all { it.stripPrice > 0 || it.unitPrice > 0 })
+        assertTrue(rows.size >= 21_000)
+        // The importer merges by (brand, strength, form): every row must be distinct or it would be lost.
+        assertEquals(rows.size, rows.map { Triple(it.brand, it.strength, it.form) }.toSet().size)
+        // A few dataset listings have no price ("Price Unavailable").
+        assertTrue(rows.count { it.stripPrice > 0 || it.unitPrice > 0 } >= rows.size * 99 / 100)
         assertTrue(rows.none { it.priceVerified })
         assertTrue(rows.map { it.form }.toSet().size >= 6)
     }
