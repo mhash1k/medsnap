@@ -235,6 +235,7 @@
     <string name="voice_new_draft">Started draft #%1$s</string>
     <string name="voice_not_in_bill">%1$s is not in this bill</string>
     <string name="voice_not_understood">Didn\'t understand: %1$s</string>
+    <string name="voice_say_next">Say the next medicine, or wait to open the bill</string>
     <string name="voice_unavailable">Speech recognition is not available on this phone.</string>
     <string name="voice_unknown_offline">This Android version cannot report offline packs. Voice may need internet.</string>
     <string name="warn_blur">Hold still — image is blurry</string>

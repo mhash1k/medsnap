@@ -19,12 +19,22 @@ sealed interface VoiceOutcome {
     data class Price(val medicine: MedicineEntity) : VoiceOutcome
     data class Finish(val billId: Long) : VoiceOutcome
     data class NewDraft(val billId: Long) : VoiceOutcome
+    /** A Home voice-billing session ended: open this bill. */
+    data class OpenBill(val billId: Long) : VoiceOutcome
     data class NotInBill(val name: String) : VoiceOutcome
     data class NotUnderstood(val text: String) : VoiceOutcome
     data class Failed(val errorCode: Int) : VoiceOutcome
 }
 
-/** Executes a parsed voice command against the active draft. Items are added directly. */
+/** Which bill a voice command works on. */
+interface BillTarget {
+    /** The bill to add items to, created if needed. */
+    suspend fun forAdd(): Long
+    /** The bill to remove, change or finish in, or null if there is none yet. */
+    suspend fun existing(): Long?
+}
+
+/** Executes a parsed voice command against the active draft (or another [BillTarget]). Items are added directly. */
 @Singleton
 class VoiceCommandRunner @Inject constructor(
     private val parse: ParseVoiceUseCase,
@@ -32,12 +42,18 @@ class VoiceCommandRunner @Inject constructor(
     private val bills: BillRepository,
     private val matcher: MatcherProvider,
 ) {
-    suspend fun run(alternatives: List<String>): VoiceOutcome {
+    /** The active draft, created if needed. */
+    val activeDraft: BillTarget = object : BillTarget {
+        override suspend fun forAdd(): Long = drafts.ensureActive()
+        override suspend fun existing(): Long? = drafts.ensureActive()
+    }
+
+    suspend fun run(alternatives: List<String>, target: BillTarget = activeDraft): VoiceOutcome {
         val result = parse(alternatives)
         val snap = matcher.current()
         return when (val c = result.command) {
             is VoiceCommand.AddItems -> {
-                val billId = drafts.ensureActive()
+                val billId = target.forAdd()
                 val added = c.items.mapNotNull { item ->
                     val info = snap.medicines[item.medicineId]?.toInfo() ?: return@mapNotNull null
                     val line = LineFactory.build(
@@ -49,11 +65,11 @@ class VoiceCommandRunner @Inject constructor(
                 if (added.isEmpty()) VoiceOutcome.NotUnderstood(result.text) else VoiceOutcome.Added(billId, added)
             }
             is VoiceCommand.RemoveItem -> {
-                val line = findLine(c.item) ?: return VoiceOutcome.NotInBill(name(c.item))
+                val line = findLine(c.item, target) ?: return VoiceOutcome.NotInBill(name(c.item))
                 bills.removeLine(line.id)?.let { VoiceOutcome.Removed(it) } ?: VoiceOutcome.NotInBill(name(c.item))
             }
             is VoiceCommand.ChangeQuantity -> {
-                val line = findLine(c.item) ?: return VoiceOutcome.NotInBill(name(c.item))
+                val line = findLine(c.item, target) ?: return VoiceOutcome.NotInBill(name(c.item))
                 val info = snap.medicines[line.medicineId ?: -1L]?.toInfo() ?: return VoiceOutcome.NotInBill(name(c.item))
                 val unit = if (c.item.medicineId == line.medicineId) c.item.unit else line.saleUnit
                 val after = LineFactory.reprice(line, info, unit, c.item.quantity, line.flag.let { if (it == Flag.RED) Flag.YELLOW else it })
@@ -62,14 +78,14 @@ class VoiceCommandRunner @Inject constructor(
             }
             is VoiceCommand.StockQuery -> snap.medicines[c.item.medicineId]?.let { VoiceOutcome.Stock(it) } ?: VoiceOutcome.NotUnderstood(result.text)
             is VoiceCommand.PriceQuery -> snap.medicines[c.item.medicineId]?.let { VoiceOutcome.Price(it) } ?: VoiceOutcome.NotUnderstood(result.text)
-            VoiceCommand.FinishBill -> VoiceOutcome.Finish(drafts.ensureActive())
+            VoiceCommand.FinishBill -> target.existing()?.let { VoiceOutcome.Finish(it) } ?: VoiceOutcome.NotUnderstood(result.text)
             VoiceCommand.NewDraft -> VoiceOutcome.NewDraft(drafts.newDraft())
             is VoiceCommand.NotUnderstood -> VoiceOutcome.NotUnderstood(alternatives.firstOrNull().orEmpty())
         }
     }
 
-    private suspend fun findLine(item: VoiceItem): BillLineEntity? {
-        val billId = drafts.ensureActive()
+    private suspend fun findLine(item: VoiceItem, target: BillTarget): BillLineEntity? {
+        val billId = target.existing() ?: return null
         val lines = bills.lines(billId)
         val ids = item.candidates.map { it.id }
         return lines.lastOrNull { it.medicineId == item.medicineId }

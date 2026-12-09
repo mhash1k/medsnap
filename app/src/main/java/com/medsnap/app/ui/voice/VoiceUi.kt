@@ -37,15 +37,21 @@ import com.medsnap.app.data.repo.BillRepository
 import com.medsnap.app.data.repo.MatcherProvider
 import com.medsnap.app.domain.model.MedicineKind
 import com.medsnap.app.domain.pricing.PriceCalculator
+import com.medsnap.app.domain.usecase.BillTarget
+import com.medsnap.app.domain.usecase.DraftManager
 import com.medsnap.app.domain.usecase.VoiceCommandRunner
 import com.medsnap.app.domain.usecase.VoiceOutcome
 import com.medsnap.app.ui.components.InfoDialog
 import com.medsnap.app.ui.components.LocalBangla
 import com.medsnap.app.ui.components.QtyText
+import com.medsnap.app.data.db.entities.BillLineEntity
 import com.medsnap.app.util.Fmt
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -61,6 +67,7 @@ class VoiceHelper(
     private val speaker: Speaker,
     private val settings: SettingsStore,
     private val matcher: MatcherProvider,
+    private val drafts: DraftManager,
     private val scope: CoroutineScope,
 ) {
     private val _listening = MutableStateFlow(false)
@@ -90,7 +97,7 @@ class VoiceHelper(
                             _events.send(runner.run(ev.alternatives))
                         }
                         is SpeechEvent.Error -> _events.send(VoiceOutcome.Failed(ev.code))
-                        SpeechEvent.Ready -> {}
+                        SpeechEvent.Ready, SpeechEvent.Speaking -> {}
                     }
                 }
             } finally {
@@ -102,6 +109,116 @@ class VoiceHelper(
     fun stop() {
         job?.cancel()
         _listening.value = false
+    }
+
+    // ---- Home voice billing: one new bill per session, keeps listening for more medicines ----
+
+    /** Items added in the running Home session, or null when no session is running. */
+    private val _session = MutableStateFlow<VoiceSession?>(null)
+    val session: StateFlow<VoiceSession?> = _session
+    private var sessionBillId: Long? = null
+
+    fun toggleBillSession() {
+        if (_session.value != null) finishSession() else startSession()
+    }
+
+    /** Stops listening; if anything was added, opens that bill. */
+    fun finishSession() {
+        job?.cancel()
+        sessionBillId?.let { id -> scope.launch { _events.send(VoiceOutcome.OpenBill(id)) } }
+        endSession()
+    }
+
+    /** Stops a session without opening the bill (e.g. the user left Home). Items already added stay in their bill. */
+    fun cancelSession() {
+        if (_session.value == null) return
+        job?.cancel()
+        endSession()
+    }
+
+    private fun endSession() {
+        _listening.value = false
+        _session.value = null
+        sessionBillId = null
+    }
+
+    private fun startSession() {
+        job?.cancel()
+        sessionBillId = null
+        _session.value = VoiceSession(emptyList())
+        // A Home session always starts a fresh bill (only once something is actually added).
+        val target = object : BillTarget {
+            override suspend fun forAdd(): Long = sessionBillId ?: drafts.newDraft().also { sessionBillId = it }
+            override suspend fun existing(): Long? = sessionBillId
+        }
+        job = scope.launch {
+            var waitingForMore = false
+            while (true) {
+                _partial.value = ""
+                _listening.value = true
+                val heard = listenOnce(if (waitingForMore) FOLLOW_UP_WINDOW_MS else null)
+                _listening.value = false
+                val bill = sessionBillId
+                when (heard) {
+                    is Utterance.Heard -> {
+                        _partial.value = heard.alternatives.first()
+                        val outcome = runner.run(heard.alternatives, target)
+                        if (outcome is VoiceOutcome.Added) {
+                            _session.value = VoiceSession(_session.value?.added.orEmpty() + outcome.lines)
+                        } else {
+                            _events.send(outcome)
+                        }
+                        val keepGoing = when (outcome) {
+                            is VoiceOutcome.Added -> true
+                            is VoiceOutcome.Finish, is VoiceOutcome.NewDraft -> false
+                            else -> sessionBillId != null
+                        }
+                        if (!keepGoing) break
+                        waitingForMore = sessionBillId != null
+                    }
+                    Utterance.Silence -> {
+                        if (bill != null) _events.send(VoiceOutcome.OpenBill(bill))
+                        else _events.send(VoiceOutcome.Failed(SpeechRecognizer.ERROR_SPEECH_TIMEOUT))
+                        break
+                    }
+                    is Utterance.Failed -> {
+                        if (bill != null) _events.send(VoiceOutcome.OpenBill(bill))
+                        else _events.send(VoiceOutcome.Failed(heard.code))
+                        break
+                    }
+                }
+            }
+            endSession()
+        }
+    }
+
+    private sealed interface Utterance {
+        data class Heard(val alternatives: List<String>) : Utterance
+        data object Silence : Utterance
+        data class Failed(val code: Int) : Utterance
+    }
+
+    /** Listens for one phrase. With [window], gives up if the user hasn't started talking by then. */
+    private suspend fun listenOnce(window: Long?): Utterance = coroutineScope {
+        val result = CompletableDeferred<Utterance>()
+        var spoke = false
+        val listen = launch {
+            speech.listen().collect { ev ->
+                when (ev) {
+                    SpeechEvent.Speaking -> spoke = true
+                    is SpeechEvent.Partial -> { spoke = true; _partial.value = ev.text }
+                    is SpeechEvent.Results -> result.complete(if (ev.alternatives.isEmpty()) Utterance.Silence else Utterance.Heard(ev.alternatives))
+                    is SpeechEvent.Error -> result.complete(if (ev.code in SILENCE_ERRORS) Utterance.Silence else Utterance.Failed(ev.code))
+                    SpeechEvent.Ready -> {}
+                }
+            }
+            result.complete(Utterance.Silence)
+        }
+        val timer = window?.let { w -> launch { delay(w); if (!spoke) result.complete(Utterance.Silence) } }
+        val r = result.await()
+        listen.cancel()
+        timer?.cancel()
+        r
     }
 
     fun undo(o: VoiceOutcome) {
@@ -123,7 +240,16 @@ class VoiceHelper(
     }
 
     fun piecesPerStrip(id: Long?): Int = id?.let { matcher.medicine(it)?.piecesPerStrip } ?: 1
+
+    companion object {
+        /** After a medicine is added, how long to wait for the next one before opening the bill. */
+        const val FOLLOW_UP_WINDOW_MS = 5_000L
+        private val SILENCE_ERRORS = setOf(SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+    }
 }
+
+/** A running Home voice-billing session. */
+data class VoiceSession(val added: List<BillLineEntity>)
 
 @Singleton
 class VoiceHelperFactory @Inject constructor(
@@ -133,8 +259,9 @@ class VoiceHelperFactory @Inject constructor(
     private val speaker: Speaker,
     private val settings: SettingsStore,
     private val matcher: MatcherProvider,
+    private val drafts: DraftManager,
 ) {
-    fun create(scope: CoroutineScope) = VoiceHelper(speech, runner, bills, speaker, settings, matcher, scope)
+    fun create(scope: CoroutineScope) = VoiceHelper(speech, runner, bills, speaker, settings, matcher, drafts, scope)
 }
 
 @Composable
@@ -160,12 +287,14 @@ fun VoiceOutcomeEffects(
     snackbar: SnackbarHostState,
     onFinish: (Long) -> Unit,
     onNewDraft: (Long) -> Unit = {},
+    onOpenBill: (Long) -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val bn = LocalBangla.current
     var card by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     LaunchedEffect(helper) {
-        helper.events.collect { o ->
+        // Each outcome runs in its own coroutine so a snackbar waiting for Undo never delays the next one.
+        helper.events.collect { o -> launch {
             fun qty(unit: com.medsnap.app.domain.model.SaleUnit, q: Int, medId: Long?) = QtyText.plain(ctx, unit, q, helper.piecesPerStrip(medId), bn)
             when (o) {
                 is VoiceOutcome.Added -> {
@@ -191,6 +320,7 @@ fun VoiceOutcomeEffects(
                     helper.speakIfEnabled("${o.medicine.displayName}, ${lines.joinToString(", ")}")
                 }
                 is VoiceOutcome.Finish -> onFinish(o.billId)
+                is VoiceOutcome.OpenBill -> onOpenBill(o.billId)
                 is VoiceOutcome.NewDraft -> {
                     onNewDraft(o.billId)
                     snackbar.showSnackbar(ctx.getString(R.string.voice_new_draft, Fmt.digits(o.billId.toString(), bn)))
@@ -209,7 +339,7 @@ fun VoiceOutcomeEffects(
                     ),
                 )
             }
-        }
+        } }
     }
     card?.let { (title, lines) -> InfoDialog(title, lines) { card = null } }
 }

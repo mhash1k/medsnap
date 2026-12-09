@@ -27,6 +27,8 @@ import kotlin.coroutines.resume
 
 sealed interface SpeechEvent {
     data object Ready : SpeechEvent
+    /** The user started talking. */
+    data object Speaking : SpeechEvent
     data class Partial(val text: String) : SpeechEvent
     data class Results(val alternatives: List<String>, val language: String) : SpeechEvent
     data class Error(val code: Int) : SpeechEvent
@@ -64,7 +66,7 @@ class SpeechEngine @Inject constructor(@ApplicationContext private val context: 
             recognizer = r
             r.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) { trySend(SpeechEvent.Ready) }
-                override fun onBeginningOfSpeech() {}
+                override fun onBeginningOfSpeech() { trySend(SpeechEvent.Speaking) }
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {}

@@ -40,6 +40,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,6 +81,7 @@ import com.medsnap.app.ui.components.EmptyBlock
 import com.medsnap.app.ui.components.IconTile
 import com.medsnap.app.ui.components.ItemRow
 import com.medsnap.app.ui.components.ListCard
+import com.medsnap.app.ui.components.QtyText
 import com.medsnap.app.ui.components.LocalBangla
 import com.medsnap.app.ui.components.MedicinePickerDialog
 import com.medsnap.app.ui.components.PageHeader
@@ -168,8 +170,8 @@ fun HomeScreen(
     val needs by vm.needsStock.collectAsStateWithLifecycle()
     val medCount by vm.medicineCount.collectAsStateWithLifecycle()
     val recent by vm.recent.collectAsStateWithLifecycle()
-    val listening by vm.voice.listening.collectAsStateWithLifecycle()
     val partial by vm.voice.partial.collectAsStateWithLifecycle()
+    val session by vm.voice.session.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
@@ -183,7 +185,8 @@ fun HomeScreen(
         ) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    VoiceOutcomeEffects(vm.voice, snackbar, onFinish = { onOpenBill(it, true) })
+    VoiceOutcomeEffects(vm.voice, snackbar, onFinish = { onOpenBill(it, true) }, onNewDraft = { onOpenBill(it, false) }, onOpenBill = { onOpenBill(it, false) })
+    DisposableEffect(Unit) { onDispose { vm.voice.cancelSession() } }
 
     val locale = if (bn) Locale.forLanguageTag("bn-BD") else Locale.US
     val today = remember(bn) { SimpleDateFormat("EEE, d MMM", locale).format(Date()) }
@@ -205,12 +208,26 @@ fun HomeScreen(
         ) {
             PageHeader("$greeting 👋", stringResource(R.string.home_sub), trailing = { DatePill(today) })
 
+            // Voice billing: every session starts a new bill and keeps listening for more medicines;
+            // after a short pause with nothing said, the bill opens.
+            val added = session?.added.orEmpty()
+            val addedText = added.joinToString(", ") { "${it.displayName} × ${QtyText.plain(ctx, it.saleUnit, it.quantity, vm.voice.piecesPerStrip(it.medicineId), bn)}" }
             VoiceHero(
-                title = stringResource(if (listening) R.string.listening else R.string.voice_billing),
-                subtitle = partial.ifBlank { stringResource(R.string.voice_hint) },
-                listening = listening,
-                onClick = vm.voice::toggle,
-                icon = if (listening) Icons.Filled.Stop else Icons.Outlined.Mic,
+                title = stringResource(
+                    when {
+                        session == null -> R.string.voice_billing
+                        added.isNotEmpty() && partial.isBlank() -> R.string.voice_say_next
+                        else -> R.string.listening
+                    },
+                ),
+                subtitle = when {
+                    partial.isNotBlank() -> partial
+                    added.isNotEmpty() -> stringResource(R.string.voice_added, addedText)
+                    else -> stringResource(R.string.voice_hint)
+                },
+                listening = session != null,
+                onClick = vm.voice::toggleBillSession,
+                icon = if (session != null) Icons.Filled.Stop else Icons.Outlined.Mic,
             )
             Spacer(Modifier.height(12.dp))
 
