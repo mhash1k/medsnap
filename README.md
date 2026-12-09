@@ -1,4 +1,4 @@
-# PharmaBill (MedSnap) — offline AI pharmacy billing for Bangladesh
+# MedSnap — offline AI pharmacy billing for Bangladesh
 
 CSE499A capstone. A fully offline Android app (Kotlin, Jetpack Compose, Material 3, Hilt, Room) that turns a photo, a
 voice command or a search into a confirmed pharmacy bill in BDT and updates stock. The tablet-counting model is plugged
@@ -35,7 +35,7 @@ saved. Settings → *Export dataset (.zip)* writes `images/`, `labels/` (YOLO tx
 ## Project layout
 
 ```
-app/src/main/java/com/pharmabill/app/
+app/src/main/java/com/medsnap/app/
   domain/   pricing (PriceCalculator, QuantityResolver), flags (FlagEvaluator, BillRules), stock (StockLedger), use cases
   ai/       ocr (ML Kit + TextNormalizer), match (MedicineMatcher, Jaro-Winkler, PhoneticKey), count (engines, NMS, YOLO decode),
             group (DBSCAN grouping, ScanAssembler), voice (SpeechRecognizer, BanglaTransliterator, VoiceParser), image (blur/glare)

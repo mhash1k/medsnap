@@ -4,9 +4,8 @@
     <string name="add_photo">ছবি</string>
     <string name="add_stock">স্টক যোগ করুন</string>
     <string name="add_to_bill">বিলে যোগ করুন</string>
-    <string name="add_to_draft">ড্রাফটে যোগ করুন</string>
     <string name="added_item">যোগ হয়েছে: %1$s</string>
-    <string name="app_name">ফার্মাবিল</string>
+    <string name="app_name">MedSnap</string>
     <string name="app_version">ভার্সন %1$s</string>
     <string name="back">পিছনে</string>
     <string name="backup_done">ব্যাকআপ সংরক্ষিত হয়েছে</string>
@@ -83,6 +82,8 @@
     <string name="form_syrup">সিরাপ</string>
     <string name="form_tablet">ট্যাবলেট</string>
     <string name="frequent_this_week">এই সপ্তাহে বেশি বিক্রি</string>
+    <string name="gallery">গ্যালারি</string>
+    <string name="gallery_failed">ছবিটি খোলা যায়নি। অন্য একটি চেষ্টা করুন।</string>
     <string name="grant">অনুমতি দিন</string>
     <string name="heard_or_saw">শোনা / পড়া: %1$s</string>
     <string name="history">ইতিহাস</string>
@@ -153,7 +154,7 @@
     <string name="reset_defaults">ডিফল্টে ফেরান</string>
     <string name="restore">রিস্টোর</string>
     <string name="restore_confirm">এটি বর্তমান সব ডাটা ব্যাকআপ দিয়ে বদলে দেবে এবং অ্যাপ আবার চালু হবে। চালিয়ে যাবেন?</string>
-    <string name="restore_failed">এই ফাইলটি ফার্মাবিল ব্যাকআপ নয়</string>
+    <string name="restore_failed">এই ফাইলটি MedSnap ব্যাকআপ নয়</string>
     <string name="restore_from_file">ফাইল থেকে রিস্টোর</string>
     <string name="restore_hint">অ্যাপ আবার ইনস্টল করার পর এই স্ক্রিনে এসে ব্যাকআপ ফাইল বেছে নিন।</string>
     <string name="retake">আবার তুলুন</string>
@@ -164,6 +165,7 @@
     <string name="scan_failed">ছবি পড়া যায়নি: %1$s</string>
     <string name="scan_meta">মডেল %1$s · %2$s মি.সে.</string>
     <string name="scan_result">স্ক্যানের ফল</string>
+    <string name="scan_unrecognised">ছবির %1$sটি ওষুধ চেনা যায়নি। বিলে যোগ করে নিন।</string>
     <string name="scanning">স্ক্যান ও এআই</string>
     <string name="search">খুঁজুন</string>
     <string name="search_bills_hint">বিল নং বা কাস্টমার</string>
@@ -235,6 +237,7 @@
     <string name="voice_new_draft">ড্রাফট #%1$s শুরু হয়েছে</string>
     <string name="voice_not_in_bill">%1$s এই বিলে নেই</string>
     <string name="voice_not_understood">বোঝা যায়নি: %1$s</string>
+    <string name="voice_say_next">পরের ওষুধ বলুন, না হলে বিল খুলবে</string>
     <string name="voice_unavailable">এই ফোনে স্পিচ রিকগনিশন নেই।</string>
     <string name="voice_unknown_offline">এই অ্যান্ড্রয়েড ভার্সন অফলাইন প্যাক জানাতে পারে না। ভয়েসের জন্য ইন্টারনেট লাগতে পারে।</string>
     <string name="warn_blur">স্থির রাখুন — ছবি ঝাপসা</string>

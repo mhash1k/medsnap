@@ -4,9 +4,8 @@
     <string name="add_photo">Photo</string>
     <string name="add_stock">Add stock</string>
     <string name="add_to_bill">Add to bill</string>
-    <string name="add_to_draft">Add to draft</string>
     <string name="added_item">Added: %1$s</string>
-    <string name="app_name">PharmaBill</string>
+    <string name="app_name">MedSnap</string>
     <string name="app_version">Version %1$s</string>
     <string name="back">Back</string>
     <string name="backup_done">Backup saved</string>
@@ -83,6 +82,8 @@
     <string name="form_syrup">Syrup</string>
     <string name="form_tablet">Tablet</string>
     <string name="frequent_this_week">Most sold this week</string>
+    <string name="gallery">Gallery</string>
+    <string name="gallery_failed">Couldn\'t open that photo. Try another one.</string>
     <string name="grant">Allow</string>
     <string name="heard_or_saw">Heard / read: %1$s</string>
     <string name="history">History</string>
@@ -153,7 +154,7 @@
     <string name="reset_defaults">Reset to defaults</string>
     <string name="restore">Restore</string>
     <string name="restore_confirm">This replaces all current data with the backup and restarts the app. Continue?</string>
-    <string name="restore_failed">That file is not a PharmaBill backup</string>
+    <string name="restore_failed">That file is not a MedSnap backup</string>
     <string name="restore_from_file">Restore from a file</string>
     <string name="restore_hint">After reinstalling the app, open this screen and choose your backup file.</string>
     <string name="retake">Retake</string>
@@ -164,6 +165,7 @@
     <string name="scan_failed">Could not read the photo: %1$s</string>
     <string name="scan_meta">Model %1$s · %2$s ms</string>
     <string name="scan_result">Scan result</string>
+    <string name="scan_unrecognised">%1$s medicine(s) in the photo were not recognised. Add them on the bill.</string>
     <string name="scanning">Scanning and AI</string>
     <string name="search">Search</string>
     <string name="search_bills_hint">Bill no. or customer</string>
@@ -235,6 +237,7 @@
     <string name="voice_new_draft">Started draft #%1$s</string>
     <string name="voice_not_in_bill">%1$s is not in this bill</string>
     <string name="voice_not_understood">Didn\'t understand: %1$s</string>
+    <string name="voice_say_next">Say the next medicine, or wait to open the bill</string>
     <string name="voice_unavailable">Speech recognition is not available on this phone.</string>
     <string name="voice_unknown_offline">This Android version cannot report offline packs. Voice may need internet.</string>
     <string name="warn_blur">Hold still — image is blurry</string>

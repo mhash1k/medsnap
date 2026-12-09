@@ -24,12 +24,12 @@
     </queries>
 
     <application
-        android:name=".PharmaBillApp"
+        android:name=".MedSnapApp"
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.PharmaBill"
+        android:theme="@style/Theme.MedSnap"
         tools:targetApi="35">
         <activity
             android:name=".MainActivity"
