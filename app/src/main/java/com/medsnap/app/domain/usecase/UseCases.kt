@@ -70,12 +70,24 @@ class ScanPhotoUseCase @Inject constructor(
         }
         val snap = matcher.current()
         val fullText = blocks.joinToString(" ") { it.text }
-        val names = blocks.mapNotNull { b ->
+        // One name per printed brand line, so two medicines that OCR puts in one text block both come out.
+        val lineNames = blocks.flatMap { b ->
             val useful = b.lines.filterNot { TextNormalizer.isNoise(it.text) }
-            if (useful.isEmpty()) return@mapNotNull null
-            val text = useful.joinToString(" ") { it.text }
-            val cands = snap.matcher.matchOcrBlock(text, fullText)
-            if (cands.isEmpty()) null else NameHit(b.box, cands, text)
+            useful.mapIndexedNotNull { i, line ->
+                val context = useful.subList(maxOf(0, i - 1), minOf(useful.size, i + 4)).joinToString(" ") { it.text }
+                val cands = snap.matcher.matchOcrLine(line.text, useful.getOrNull(i + 1)?.text, context, fullText)
+                if (cands.isEmpty()) null else NameHit(line.box, cands, line.text)
+            }
+        }
+        // No clear brand line (e.g. a generic-named product): fall back to matching whole blocks.
+        val names = lineNames.ifEmpty {
+            blocks.mapNotNull { b ->
+                val useful = b.lines.filterNot { TextNormalizer.isNoise(it.text) }
+                if (useful.isEmpty()) return@mapNotNull null
+                val text = useful.joinToString(" ") { it.text }
+                val cands = snap.matcher.matchOcrBlock(text, fullText)
+                if (cands.isEmpty()) null else NameHit(b.box, cands, text)
+            }
         }
         val oneMode = oneMedicineOverride ?: s.oneMedicineMode
         val grouped = DetectionGrouper.group(dets, names, bitmap.width, bitmap.height, oneMode)

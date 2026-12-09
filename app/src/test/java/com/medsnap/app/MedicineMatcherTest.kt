@@ -1,10 +1,13 @@
 package com.medsnap.app
 
 import com.medsnap.app.ai.match.JaroWinkler
+import com.medsnap.app.ai.match.MatchEntry
+import com.medsnap.app.ai.match.MedicineMatcher
 import com.medsnap.app.ai.match.PhoneticKey
 import com.medsnap.app.ai.ocr.TextNormalizer
 import com.medsnap.app.domain.flags.FlagEvaluator
 import com.medsnap.app.domain.model.Flag
+import com.medsnap.app.domain.model.MedicineKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -74,5 +77,52 @@ class MedicineMatcherTest {
     @Test fun phoneticKeys() {
         assertEquals(PhoneticKey.of("napa"), PhoneticKey.of("nappa"))
         assertEquals(PhoneticKey.of("seclo"), PhoneticKey.of("seklo"))
+    }
+
+    // ---- Specific brands and photos with several medicines ----
+
+    private val wide = MedicineMatcher(
+        TestData.entries + listOf(
+            MatchEntry(20, "Napa Rapid", "500 mg", "Paracetamol", "Beximco", MedicineKind.STRIP),
+            MatchEntry(21, "Sergel", "20 mg", "Esomeprazole", "Healthcare", MedicineKind.STRIP),
+            MatchEntry(22, "Sergel", "40 mg", "Esomeprazole", "Healthcare", MedicineKind.STRIP),
+            MatchEntry(23, "Paracetamol", "500 mg", "Paracetamol", "Square", MedicineKind.STRIP),
+        ),
+    )
+
+    @Test fun longerBrandBeatsItsPrefix() {
+        assertEquals(20L, wide.matchOcrBlock("Napa® Rapid Paracetamol 500 mg").first().id)
+        assertEquals(5L, wide.matchOcrBlock("NAPA EXTRA 500 mg").first().id)
+        // Plain Napa stays Napa.
+        assertEquals(1L, wide.matchOcrBlock("Napa 500 mg").first().id)
+    }
+
+    @Test fun brandSplitOverTwoLines() {
+        assertEquals(20L, wide.matchOcrLine("Napa®", "Rapid", "Napa® Rapid Paracetamol 500 mg", "").first().id)
+    }
+
+    @Test fun garbledMultiWordBrand() {
+        assertEquals(20L, wide.matchOcrLine("kNapa\"Rapfd", null, "MAN kNapa\"Rapfd", "").first().id)
+    }
+
+    @Test fun genericOnlyLineIsNotAName() {
+        assertTrue(wide.matchOcrLine("Paracetamol 500 mg", null, "Paracetamol 500 mg", "").isEmpty())
+        assertTrue(wide.matchOcrLine("Esomeprazole USP", "20 mg", "Sergel Esomeprazole USP 20 mg", "").isEmpty())
+    }
+
+    @Test fun strengthComesFromNearbyLines() {
+        assertEquals(21L, wide.matchOcrLine("Sergel", "Esomeprazole USP", "Sergel Esomeprazole USP 20 mg", "").first().id)
+        assertEquals(22L, wide.matchOcrLine("Sergel", "Esomeprazole USP", "Sergel Esomeprazole USP 40 mg", "").first().id)
+    }
+
+    @Test fun twoMedicinesInOneBlockGiveTwoNames() {
+        // ML Kit returned these lines as one block in a real photo.
+        val lines = listOf("Sergel", "Esomeprazole USP", "20 mg", "Mig, Lic. Mig, Lic. No, 379 &119", "MAN", "kNapa\"Rapfd")
+        val full = lines.joinToString(" ")
+        val ids = lines.indices.mapNotNull { i ->
+            val ctx = lines.subList(maxOf(0, i - 1), minOf(lines.size, i + 4)).joinToString(" ")
+            wide.matchOcrLine(lines[i], lines.getOrNull(i + 1), ctx, full).firstOrNull()?.id
+        }.toSet()
+        assertEquals(setOf(21L, 20L), ids)
     }
 }

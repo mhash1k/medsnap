@@ -13,7 +13,10 @@ data class MatchEntry(
     val banglaName: String? = null,
     val aliases: List<String> = emptyList(),
 ) {
-    internal val brandKey: String = TextNormalizer.brandTokens(brand).joinToString(" ")
+    internal val brandTokenList: List<String> = TextNormalizer.brandTokens(brand)
+    internal val brandKey: String = brandTokenList.joinToString(" ")
+    /** Products sold under their generic name ("Paracetamol 500 mg"): the generic is printed on every strip, so it is weak evidence. */
+    internal val isGenericNamed: Boolean = brandKey.isNotEmpty() && brandKey == TextNormalizer.brandTokens(generic).joinToString(" ")
     internal val brandLower: String = brand.lowercase().replace('-', ' ')
     internal val strengthKey: String? = TextNormalizer.firstStrengthKey(strength)
     internal val strengthNumber: String? = TextNormalizer.strengths(strength).firstOrNull()?.value
@@ -42,6 +45,9 @@ class MedicineMatcher(entries: List<MatchEntry>) {
         }
     }
 
+    /** Every word that appears in some generic name (PARACETAMOL, ESOMEPRAZOLE, ...). */
+    private val genericWords: Set<String> = entries.flatMap { TextNormalizer.brandTokens(it.generic) }.toSet()
+
     val size: Int get() = all.size
 
     fun entry(id: Long): MatchEntry? = byId[id]
@@ -53,21 +59,79 @@ class MedicineMatcher(entries: List<MatchEntry>) {
     fun matchOcrBlock(blockText: String, fullText: String = blockText, limit: Int = 3): List<MatchCandidate> {
         val tokens = TextNormalizer.brandTokens(blockText)
         if (tokens.isEmpty()) return emptyList()
-        val windows = windows(tokens, 3)
-        val textStrengths = TextNormalizer.strengths(blockText).map { it.key }.toSet()
-        val fullTokens = TextNormalizer.brandTokens(fullText).toSet()
+        return scoreOcr(
+            windows = windows(tokens, 3), ownTokens = tokens, allTokens = tokens,
+            textStrengths = TextNormalizer.strengths(blockText).map { it.key }.toSet(),
+            fullTokens = TextNormalizer.brandTokens(fullText).toSet(),
+        ).take(limit).map { it.candidate }
+    }
 
-        val pool = LinkedHashSet<MatchEntry>()
-        for (w in windows) {
-            val first = w.first()
-            byFirstLetter[first]?.let { pool.addAll(it) }
-            ocrSwapLetters(first).forEach { c -> byFirstLetter[c]?.let { pool.addAll(it) } }
+    /**
+     * Matches one OCR line as a possible medicine name, so a photo with several medicines gives one hit per
+     * printed brand instead of one per text block. The brand must start on this line (it may run onto
+     * [nextLine], e.g. "Napa®" / "Rapid"); strengths come from the nearby [context] lines.
+     * Returns nothing unless the line holds a confident brand match (lines that only carry a generic name,
+     * strength or other print are context, not names).
+     */
+    fun matchOcrLine(line: String, nextLine: String?, context: String, fullText: String, limit: Int = 3): List<MatchCandidate> {
+        val own = TextNormalizer.brandTokens(line)
+        if (own.isEmpty() || own.all { it in genericWords }) return emptyList()
+        val all = own + TextNormalizer.brandTokens(nextLine.orEmpty()).take(2)
+        val windows = buildList {
+            for (i in own.indices) for (len in 1..3) {
+                if (i + len > all.size) break
+                add(all.subList(i, i + len).joinToString(" "))
+            }
         }
-        if (pool.isEmpty() && all.size <= 5000) pool.addAll(all)
+        val scored = scoreOcr(
+            windows, own, all,
+            textStrengths = TextNormalizer.strengths(context).map { it.key }.toSet(),
+            fullTokens = TextNormalizer.brandTokens(fullText).toSet(),
+        )
+        val top = scored.firstOrNull() ?: return emptyList()
+        if (top.brandSim < LINE_ANCHOR_MIN) return emptyList()
+        return scored.take(limit).map { it.candidate }
+    }
 
+    private class Scored(val entry: MatchEntry, val brandSim: Double, val allWordsSeen: Boolean, var score: Double) {
+        val candidate: MatchCandidate get() = MatchCandidate(entry.id, score.coerceIn(0.0, 1.0))
+    }
+
+    /**
+     * Score = 0.6 x brand similarity + 0.3 x strength match + 0.1 x company/generic match (strength weight dropped
+     * when the text has none). Then the more specific brand wins: when "Napa Rapid" is fully seen, "Napa" is
+     * ranked below it.
+     */
+    private fun scoreOcr(
+        windows: List<String>,
+        ownTokens: List<String>,
+        allTokens: List<String>,
+        textStrengths: Set<String>,
+        fullTokens: Set<String>,
+    ): List<Scored> {
+        val pool: Collection<MatchEntry> = if (all.size <= FULL_SCAN_MAX) all else LinkedHashSet<MatchEntry>().apply {
+            for (w in windows) {
+                // Also index by the 2nd letter: OCR often adds a stray first character ("kNapa").
+                listOfNotNull(w.firstOrNull(), w.getOrNull(1)).forEach { c ->
+                    byFirstLetter[c]?.let { addAll(it) }
+                    ocrSwapLetters(c).forEach { o -> byFirstLetter[o]?.let { addAll(it) } }
+                }
+            }
+        }
         val scored = pool.mapNotNull { e ->
-            val brandSim = (listOf(e.brandKey) + e.aliasKeys).maxOf { key -> windows.maxOf { JaroWinkler.similarity(it, key) } }
+            var brandSim = (listOf(e.brandKey) + e.aliasKeys).maxOf { key -> windows.maxOf { JaroWinkler.similarity(it, key) } }
+            // Multi-word brand: every word must be there, but tolerate OCR noise in each ("kNapa Rapfd").
+            var allWordsSeen = false
+            if (e.brandTokenList.size > 1) {
+                val first = ownTokens.maxOf { JaroWinkler.similarity(it, e.brandTokenList[0]) }
+                val rest = e.brandTokenList.drop(1).map { bt -> allTokens.maxOf { JaroWinkler.similarity(it, bt) } }
+                if (first >= WORD_MIN && rest.all { it >= WORD_MIN }) {
+                    allWordsSeen = true
+                    brandSim = maxOf(brandSim, (rest + first).average())
+                }
+            }
             if (brandSim < 0.70) return@mapNotNull null
+            if (e.isGenericNamed) brandSim *= GENERIC_NAMED_FACTOR
             val company = if ((e.companyWord != null && e.companyWord in fullTokens) ||
                 (e.genericWord != null && e.genericWord in fullTokens)
             ) 1.0 else 0.0
@@ -77,9 +141,19 @@ class MedicineMatcher(entries: List<MatchEntry>) {
                 val strength = if (e.strengthKey != null && e.strengthKey in textStrengths) 1.0 else 0.0
                 0.6 * brandSim + 0.3 * strength + 0.1 * company
             }
-            MatchCandidate(e.id, score.coerceIn(0.0, 1.0))
+            Scored(e, brandSim, allWordsSeen, score.coerceIn(0.0, 1.0))
         }
-        return topDistinct(scored, limit)
+        // "Napa" is a prefix of "Napa Rapid": if the longer brand is seen as well, the shorter one must not win.
+        for (a in scored) {
+            for (b in scored) {
+                if (b.entry.brandTokenList.size <= a.entry.brandTokenList.size) continue
+                if (b.entry.brandTokenList.subList(0, a.entry.brandTokenList.size) != a.entry.brandTokenList) continue
+                if (b.allWordsSeen || b.brandSim >= a.brandSim - 0.02) a.score = minOf(a.score, b.score - SPECIFIC_LEAD)
+            }
+        }
+        return scored
+            .groupBy { it.entry.id }.map { (_, v) -> v.maxBy { it.score } }
+            .sortedWith(compareByDescending<Scored> { it.score }.thenByDescending { it.entry.brandTokenList.size }.thenBy { it.entry.id })
     }
 
     private fun ocrSwapLetters(c: Char): List<Char> = when (c) {
@@ -144,6 +218,12 @@ class MedicineMatcher(entries: List<MatchEntry>) {
     companion object {
         /** Phonetic-only matches stay below the green threshold so staff confirm them. */
         const val PHONETIC_SCORE = 0.84
+        /** A line counts as a medicine name only with at least this brand similarity. */
+        const val LINE_ANCHOR_MIN = 0.85
+        private const val WORD_MIN = 0.80
+        private const val GENERIC_NAMED_FACTOR = 0.92
+        private const val SPECIFIC_LEAD = 0.06
+        private const val FULL_SCAN_MAX = 3000
 
         fun spokenSimilarity(a: String, b: String): Double {
             if (a == b) return 1.0
