@@ -323,4 +323,16 @@
     <string name="view_all">View all</string>
     <string name="voice_add">Voice</string>
     <string name="voice_billing">Voice billing</string>
+    <string name="source_photo">Photo</string>
+    <string name="source_voice">Voice</string>
+    <string name="by_model_text">Strip model + text agree</string>
+    <string name="by_model">Strip model only</string>
+    <string name="by_text_over_model">Text (model said another)</string>
+    <string name="by_text">Text → medicine list</string>
+    <string name="count_group_a">Group A: tablets counted</string>
+    <string name="count_group_a_none">Group A: no tablets seen, 1 strip assumed</string>
+    <string name="count_group_b">Group B: whole strip</string>
+    <string name="count_model">Tablets counted</string>
+    <string name="count_none">Count not seen</string>
+    <string name="voice_err_code">error %1$d</string>
 </resources>

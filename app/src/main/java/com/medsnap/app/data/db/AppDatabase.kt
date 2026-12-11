@@ -27,7 +27,7 @@ import com.medsnap.app.data.db.entities.UserEntity
         ScanEntity::class, TrainingSampleEntity::class, StockMovementEntity::class, UserEntity::class,
         AppMetaEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -43,5 +43,12 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         const val NAME = "medsnap.db"
+
+        /** 2: bill_line.detected_by (how a photo line was found). */
+        val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE bill_line ADD COLUMN detected_by TEXT")
+            }
+        }
     }
 }

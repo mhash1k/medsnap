@@ -323,4 +323,16 @@
     <string name="view_all">সব দেখুন</string>
     <string name="voice_add">ভয়েস</string>
     <string name="voice_billing">ভয়েসে বিল</string>
+    <string name="source_photo">ছবি</string>
+    <string name="source_voice">ভয়েস</string>
+    <string name="by_model_text">স্ট্রিপ মডেল + লেখা মিলেছে</string>
+    <string name="by_model">শুধু স্ট্রিপ মডেল</string>
+    <string name="by_text_over_model">লেখা (মডেল অন্যটা বলেছে)</string>
+    <string name="by_text">লেখা → ওষুধের তালিকা</string>
+    <string name="count_group_a">গ্রুপ A: ট্যাবলেট গোনা</string>
+    <string name="count_group_a_none">গ্রুপ A: ট্যাবলেট দেখা যায়নি, ১ পাতা ধরা</string>
+    <string name="count_group_b">গ্রুপ B: পুরো পাতা</string>
+    <string name="count_model">ট্যাবলেট গোনা</string>
+    <string name="count_none">গোনা যায়নি</string>
+    <string name="voice_err_code">ত্রুটি %1$d</string>
 </resources>

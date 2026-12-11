@@ -172,6 +172,9 @@ fun HomeScreen(
     val recent by vm.recent.collectAsStateWithLifecycle()
     val partial by vm.voice.partial.collectAsStateWithLifecycle()
     val session by vm.voice.session.collectAsStateWithLifecycle()
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) vm.voice.toggleBillSession()
+    }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
@@ -226,7 +229,12 @@ fun HomeScreen(
                     else -> stringResource(R.string.voice_hint)
                 },
                 listening = session != null,
-                onClick = vm.voice::toggleBillSession,
+                onClick = {
+                    // Ask for the microphone first; start as soon as it is allowed.
+                    if (session != null || ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        vm.voice.toggleBillSession()
+                    } else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                },
                 icon = if (session != null) Icons.Filled.Stop else Icons.Outlined.Mic,
             )
             Spacer(Modifier.height(12.dp))

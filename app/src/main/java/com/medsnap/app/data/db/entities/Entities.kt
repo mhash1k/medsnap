@@ -90,6 +90,8 @@ data class BillLineEntity(
     /** True for box lines until a chip is tapped. */
     @ColumnInfo(name = "is_box") val isBox: Boolean = false,
     @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis(),
+    /** How a photo line was found: "<name>|<count>" codes, see [com.medsnap.app.domain.model.DetectedBy]. */
+    @ColumnInfo(name = "detected_by") val detectedBy: String? = null,
 ) {
     val candidates: List<Long> get() = candidateIds.split(',').mapNotNull { it.trim().toLongOrNull() }
 }

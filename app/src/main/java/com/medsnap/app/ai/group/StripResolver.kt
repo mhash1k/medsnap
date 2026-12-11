@@ -4,6 +4,7 @@ import com.medsnap.app.ai.match.MatchCandidate
 import com.medsnap.app.domain.flags.FlagEvaluator
 import com.medsnap.app.domain.model.BBox
 import com.medsnap.app.domain.model.DetClass
+import com.medsnap.app.domain.model.DetectedBy
 import com.medsnap.app.domain.model.Detection
 import com.medsnap.app.domain.model.Flag
 import com.medsnap.app.domain.model.MedicineForm
@@ -62,6 +63,7 @@ class StripResolver(
     data class Result(val lines: List<ScanLine>, val leftoverNames: List<NameHit>, val leftoverDetections: List<Detection>)
 
     private class Piece(
+        val nameCode: String,
         val medId: Long?,
         val candidates: List<MatchCandidate>,
         val nameFlag: Flag,
@@ -91,19 +93,19 @@ class StripResolver(
             val piece = when {
                 // The text on the strip says the same: certain.
                 modelId != null && near.any { it.topId == modelId } ->
-                    Piece(modelId, listOf(MatchCandidate(modelId, 1.0)) + others(near, modelId), Flag.GREEN, mine, s, text)
+                    Piece("MT", modelId, listOf(MatchCandidate(modelId, 1.0)) + others(near, modelId), Flag.GREEN, mine, s, text)
                 // The text names another medicine: believe the text, keep the model's guess as an option.
                 ocrBest != null -> {
                     val cands = (ocrBest.candidates + listOfNotNull(modelId?.let { MatchCandidate(it, s.confidence * 0.8) }))
                         .distinctBy { it.id }.sortedByDescending { it.score }.take(3)
                     val nf = flags.nameFlag(ocrBest.topScore, cands.getOrNull(1)?.score).worst(Flag.YELLOW)
-                    Piece(ocrBest.topId, cands, nf, mine, s, text)
+                    Piece(if (modelId == null) "T" else "TM", ocrBest.topId, cands, nf, mine, s, text)
                 }
                 // No readable text: the model alone, only when very sure, and still to be checked.
                 modelId != null && s.confidence >= MODEL_ALONE_MIN ->
-                    Piece(modelId, listOf(MatchCandidate(modelId, s.confidence.toDouble())), Flag.YELLOW, mine, s, text)
+                    Piece("M", modelId, listOf(MatchCandidate(modelId, s.confidence.toDouble())), Flag.YELLOW, mine, s, text)
                 // Not sure: unknown medicine, with the model's guess offered.
-                else -> Piece(null, listOfNotNull(modelId?.let { MatchCandidate(it, s.confidence.toDouble()) }), Flag.RED, mine, s, text)
+                else -> Piece("M", null, listOfNotNull(modelId?.let { MatchCandidate(it, s.confidence.toDouble()) }), Flag.RED, mine, s, text)
             }
             pieces += piece
         }
@@ -127,20 +129,27 @@ class StripResolver(
         val nameFlag = group.map { it.nameFlag }.reduce(Flag::worst)
         val text = group.mapNotNull { it.text }.distinct().joinToString(" ").ifBlank { null }
         val conf = group.map { it.strip.confidence }.average().toFloat()
+        val nameCode = group.map { it.nameCode }.distinct().let { if (it.size == 1) it[0] else it.first { c -> c != "MT" } }
         if (info == null) {
             val n = group.sumOf { it.pockets.size }
             return ScanLine(null, first.candidates, text, n, false, conf, first.candidates.firstOrNull()?.score ?: 0.0,
-                SaleUnit.PIECE, n.coerceAtLeast(1), Flag.RED, area, dets)
+                SaleUnit.PIECE, n.coerceAtLeast(1), Flag.RED, area, dets, DetectedBy.code(nameCode, if (n > 0) "A" else "N"))
         }
         if (info.kind == MedicineKind.UNIT) {
             return ScanLine(info.id, first.candidates, text, group.size, false, conf, first.candidates.first().score,
-                SaleUnit.UNIT, group.size, flags.lineFlag(nameFlag, Flag.GREEN), area, dets)
+                SaleUnit.UNIT, group.size, flags.lineFlag(nameFlag, Flag.GREEN), area, dets, DetectedBy.code(nameCode, "B"))
         }
         val pps = info.piecesPerStrip.coerceAtLeast(1)
         var countFlag = Flag.GREEN
         var pieces = 0
+        val countCodes = LinkedHashSet<String>()
         for (p in group) {
             val label = p.strip.label
+            countCodes += when {
+                p.pockets.isNotEmpty() -> "A"
+                label != null && label !in groupA -> "B"
+                else -> "A0"
+            }
             when {
                 p.pockets.isNotEmpty() -> {
                     pieces += p.pockets.size
@@ -157,7 +166,7 @@ class StripResolver(
         }
         val q = QuantityResolver.fromDetectedCount(info, pieces)
         return ScanLine(info.id, first.candidates, text, pieces, false, conf, first.candidates.first().score,
-            q.unit, q.quantity, flags.lineFlag(nameFlag, countFlag), area, dets)
+            q.unit, q.quantity, flags.lineFlag(nameFlag, countFlag), area, dets, DetectedBy.code(nameCode, countCodes.joinToString("+")))
     }
 
     companion object {

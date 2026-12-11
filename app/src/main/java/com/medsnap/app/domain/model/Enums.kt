@@ -24,6 +24,18 @@ enum class Flag {
 }
 
 enum class LineSource { PHOTO, VOICE, MANUAL }
+
+/**
+ * How a photo line was found, stored as "<name>|<count>" (e.g. "MT|A").
+ * Name: MT = strip model and the text on the strip agree, M = strip model alone, TM = text, the model said another
+ * medicine, T = text matched to the medicine list. Count: A = group A, tablet pockets counted; A0 = group A but no
+ * pockets seen, one strip assumed; B = group B, whole strip; C = tablets counted by the count model; N = not counted.
+ */
+object DetectedBy {
+    fun code(name: String, count: String) = "$name|$count"
+    fun name(code: String?): String? = code?.substringBefore('|')?.ifBlank { null }
+    fun count(code: String?): String? = code?.substringAfter('|', "")?.ifBlank { null }
+}
 enum class BillStatus { DRAFT, CONFIRMED, VOID }
 enum class DiscountType { PERCENT, FLAT }
 enum class MovementReason { SALE, STOCK_IN, ADJUST, RETURN }

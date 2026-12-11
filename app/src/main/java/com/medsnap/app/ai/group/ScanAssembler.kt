@@ -3,6 +3,7 @@ package com.medsnap.app.ai.group
 import com.medsnap.app.ai.match.MatchCandidate
 import com.medsnap.app.domain.flags.FlagEvaluator
 import com.medsnap.app.domain.model.BBox
+import com.medsnap.app.domain.model.DetectedBy
 import com.medsnap.app.domain.model.Detection
 import com.medsnap.app.domain.model.Flag
 import com.medsnap.app.domain.model.MedicineInfo
@@ -24,6 +25,8 @@ data class ScanLine(
     val flag: Flag,
     val area: BBox?,
     val detections: List<Detection>,
+    /** [com.medsnap.app.domain.model.DetectedBy] code. */
+    val detectedBy: String? = null,
 )
 
 /** Step 6 of the pipeline: turn grouped items into piece / strip / box / unit lines with flags. */
@@ -60,7 +63,8 @@ class ScanAssembler(private val flags: FlagEvaluator, private val infoOf: (Long)
                 count <= 0 -> SaleUnit.PIECE to info.piecesPerStrip.coerceAtLeast(1)
                 else -> QuantityResolver.fromDetectedCount(info, count).let { it.unit to it.quantity }
             }
-            ScanLine(info.id, candidates, name?.text, count, isBox, conf, top.score, unit, qty, flags.lineFlag(nameFlag, countFlag), area, dets)
+            val how = DetectedBy.code("T", if (group != null && count > 0 && !isBox) "C" else "N")
+            ScanLine(info.id, candidates, name?.text, count, isBox, conf, top.score, unit, qty, flags.lineFlag(nameFlag, countFlag), area, dets, how)
         }
     }
 }
