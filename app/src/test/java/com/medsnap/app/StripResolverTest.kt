@@ -47,6 +47,7 @@ class StripResolverTest {
         assertEquals(SaleUnit.PIECE, line.unit)
         assertEquals(4, line.quantity)
         assertEquals(Flag.GREEN, line.flag)
+        assertEquals("MT|A", line.detectedBy)
         assertTrue(r.leftoverNames.isEmpty())
     }
 
@@ -63,6 +64,7 @@ class StripResolverTest {
         assertEquals(SaleUnit.STRIP, line.unit)
         assertEquals(1, line.quantity)
         assertEquals(Flag.GREEN, line.flag)
+        assertEquals("MT|B", line.detectedBy)
     }
 
     @Test fun twoStripsOfOneMedicineAddUp() {
@@ -77,6 +79,7 @@ class StripResolverTest {
         val line = resolver.resolve(listOf(strip("napa_500", 0f, 0f, 300f, 80f, 0.8f)), listOf(text(3, 20f, 20f))).lines.single()
         assertEquals(3L, line.medicineId)
         assertEquals(Flag.YELLOW, line.flag)
+        assertEquals("TM|B", line.detectedBy)
         assertTrue(line.candidates.any { it.id == 2L })
     }
 
@@ -89,6 +92,7 @@ class StripResolverTest {
         assertEquals(4L, sure.medicineId)
         assertEquals(3, sure.quantity)
         assertEquals(Flag.YELLOW, sure.flag)
+        assertEquals("M|A", sure.detectedBy)
     }
 
     @Test fun textAndPocketsOutsideStripsAreLeftForTheOldPath() {

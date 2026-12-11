@@ -336,7 +336,7 @@ fun VoiceOutcomeEffects(
                             SpeechRecognizer.ERROR_CLIENT -> R.string.voice_err_unavailable
                             else -> R.string.voice_err_generic
                         },
-                    ),
+                    ) + " (" + ctx.getString(R.string.voice_err_code, o.errorCode) + ")",
                 )
             }
         } }

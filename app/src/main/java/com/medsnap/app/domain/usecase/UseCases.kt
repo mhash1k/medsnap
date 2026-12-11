@@ -187,6 +187,7 @@ object LineFactory {
         candidates: List<Long> = emptyList(),
         isBox: Boolean = false,
         existingId: Long = 0,
+        detectedBy: String? = null,
     ): BillLineEntity {
         val q = quantity.coerceAtLeast(1)
         return BillLineEntity(
@@ -207,6 +208,7 @@ object LineFactory {
             candidateIds = candidates.joinToString(","),
             displayName = info.displayName,
             isBox = isBox,
+            detectedBy = detectedBy,
         )
     }
 
@@ -215,6 +217,8 @@ object LineFactory {
         build(
             line.billId, info, unit, quantity, flag, line.source, line.scanId, line.ocrText, line.detectedCount,
             line.confidence, line.candidates, isBox, line.id,
+            // Keep how it was detected only while the medicine is still the detected one.
+            detectedBy = line.detectedBy.takeIf { info.id == line.medicineId },
         ).copy(createdAt = line.createdAt)
 }
 
@@ -233,9 +237,12 @@ class AddLineUseCase @Inject constructor(private val bills: BillRepository, priv
         detectedCount: Int = 0,
         confidence: Double = 1.0,
         isBox: Boolean = false,
+        detectedBy: String? = null,
     ): Long? {
         val info = matcher.infoOf(medicineId) ?: matcher.current().medicines[medicineId]?.toInfo() ?: return null
-        return bills.addLine(LineFactory.build(billId, info, unit, quantity, flag, source, scanId, ocrText, detectedCount, confidence, candidates, isBox))
+        return bills.addLine(
+            LineFactory.build(billId, info, unit, quantity, flag, source, scanId, ocrText, detectedCount, confidence, candidates, isBox, detectedBy = detectedBy),
+        )
     }
 }
 

@@ -212,6 +212,7 @@ class ScanViewModel @Inject constructor(
                 billId, m.id, l.unit, l.quantity, flag, LineSource.PHOTO,
                 candidates = l.ai.candidates.map { it.id }, scanId = s.output.scanId, ocrText = l.ai.ocrText,
                 detectedCount = l.ai.detectedCount, confidence = l.ai.nameScore, isBox = l.isBox && !l.boxChipChosen,
+                detectedBy = l.ai.detectedBy.takeIf { l.ai.medicineId == m.id },
             )
             if (l.ai.medicineId != m.id && l.ai.ocrText != null) {
                 TextNormalizer.brandTokens(l.ai.ocrText).take(2).joinToString(" ").takeIf { it.isNotBlank() }?.let {

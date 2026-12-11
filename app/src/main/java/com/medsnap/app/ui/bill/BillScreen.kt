@@ -72,6 +72,8 @@ import com.medsnap.app.data.db.entities.BillLineEntity
 import com.medsnap.app.data.repo.ConfirmResult
 import com.medsnap.app.domain.model.DiscountType
 import com.medsnap.app.domain.model.Flag
+import com.medsnap.app.domain.model.LineSource
+import com.medsnap.app.domain.model.DetectedBy
 import com.medsnap.app.domain.pricing.PriceCalculator
 import com.medsnap.app.ui.components.BackButton
 import com.medsnap.app.ui.components.CardTitle
@@ -270,6 +272,35 @@ fun BillScreen(
     }
 }
 
+/** "Photo · Model + text · Group A: tablets counted": how the line got its name and count. */
+@Composable
+private fun detectedByText(l: BillLineEntity): String? {
+    if (l.source == LineSource.MANUAL) return null
+    val name = when (DetectedBy.name(l.detectedBy)) {
+        "MT" -> R.string.by_model_text
+        "M" -> R.string.by_model
+        "TM" -> R.string.by_text_over_model
+        "T" -> R.string.by_text
+        else -> null
+    }
+    val count = DetectedBy.count(l.detectedBy)?.split('+')?.mapNotNull {
+        when (it) {
+            "A" -> R.string.count_group_a
+            "A0" -> R.string.count_group_a_none
+            "B" -> R.string.count_group_b
+            "C" -> R.string.count_model
+            "N" -> R.string.count_none
+            else -> null
+        }
+    }.orEmpty()
+    val parts = buildList {
+        add(stringResource(if (l.source == LineSource.VOICE) R.string.source_voice else R.string.source_photo))
+        name?.let { add(stringResource(it)) }
+        count.forEach { add(stringResource(it)) }
+    }
+    return parts.joinToString(" · ")
+}
+
 @Composable
 private fun LineRow(l: BillLineEntity, piecesPerStrip: Int, onClick: () -> Unit, onRemove: () -> Unit, modifier: Modifier = Modifier, last: Boolean = false) {
     val ctx = LocalContext.current
@@ -287,6 +318,7 @@ private fun LineRow(l: BillLineEntity, piecesPerStrip: Int, onClick: () -> Unit,
                     fontSize = 11.sp, color = if (l.flag == Flag.RED) Ms.red else Ms.yellow, maxLines = 1,
                 )
             }
+            detectedByText(l)?.let { Text(it, fontSize = 11.sp, color = Ms.muted, modifier = Modifier.padding(top = 4.dp)) }
         },
         trailing = {
             Column(horizontalAlignment = Alignment.End) {
