@@ -27,6 +27,7 @@ object DetectionJson {
         dets.forEach { d ->
             put(JSONObject().apply {
                 put("c", d.cls.ordinal); put("s", d.confidence.toDouble())
+                d.label?.let { put("n", it) }
                 put("l", d.box.left.toDouble()); put("t", d.box.top.toDouble())
                 put("r", d.box.right.toDouble()); put("b", d.box.bottom.toDouble())
             })
@@ -38,7 +39,10 @@ object DetectionJson {
         (0 until a.length()).mapNotNull { i ->
             val o = a.getJSONObject(i)
             val cls = DetClass.fromIndex(o.getInt("c")) ?: return@mapNotNull null
-            Detection(cls, BBox(o.getDouble("l").toFloat(), o.getDouble("t").toFloat(), o.getDouble("r").toFloat(), o.getDouble("b").toFloat()), o.optDouble("s", 1.0).toFloat())
+            Detection(
+                cls, BBox(o.getDouble("l").toFloat(), o.getDouble("t").toFloat(), o.getDouble("r").toFloat(), o.getDouble("b").toFloat()),
+                o.optDouble("s", 1.0).toFloat(), o.optString("n").ifBlank { null },
+            )
         }
     } catch (e: Exception) {
         emptyList()
@@ -144,7 +148,8 @@ class YoloExporter @Inject constructor(
     /** Model boxes inside a corrected group take the corrected class; others keep the model class. */
     private fun labelsFor(dets: List<Detection>, corrected: List<Triple<Long, DetClass, String>>, w: Int, h: Int): List<String> {
         if (w <= 0 || h <= 0) return emptyList()
-        return dets.map { YoloFormat.label(it.cls.ordinal, it.box, w, h) }
+        // The app's own export keeps the 3-class scheme (tablet / capsule / box); strip names are trained in Roboflow.
+        return dets.filter { it.cls != DetClass.STRIP }.map { YoloFormat.label(it.cls.ordinal, it.box, w, h) }
     }
 
     private fun parseCorrected(json: String): List<Triple<Long, DetClass, String>> = try {

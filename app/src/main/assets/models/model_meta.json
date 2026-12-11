@@ -1,0 +1,21 @@
+{
+ "version": "v1",
+ "input_size": 640,
+ "class_names": [
+  "ace_500",
+  "alcet_5",
+  "duralax_5",
+  "napa_500",
+  "napa_extra",
+  "pocket",
+  "sergel_20",
+  "tyclav_375"
+ ],
+ "conf_threshold": 0.35,
+ "iou_threshold": 0.5,
+ "pocket_class": "pocket",
+ "group_a": [
+  "tyclav_375",
+  "alcet_5"
+ ]
+}

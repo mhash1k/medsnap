@@ -9,6 +9,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
 import com.medsnap.app.BuildConfig
+import com.medsnap.app.domain.model.DetClass
 import com.medsnap.app.domain.model.Detection
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +34,8 @@ import javax.inject.Singleton
 interface CountingEngine {
     val version: String
     val isAvailable: Boolean
+    /** Set when the model names medicine strips (labels other than tablet / capsule / box / pocket). */
+    val meta: ModelMeta? get() = null
     suspend fun detect(bitmap: Bitmap): List<Detection>
 }
 
@@ -49,7 +52,13 @@ data class ModelMeta(
     val classNames: List<String>,
     val confThreshold: Float,
     val iouThreshold: Float,
+    /** Strip labels whose tablet pockets were labelled in training, so their tablets are counted. */
+    val groupA: Set<String> = emptySet(),
+    /** Optional label -> "Brand|strength|FORM" from model_meta.json, overriding the app's built-in list. */
+    val medicines: Map<String, String> = emptyMap(),
 ) {
+    val namesStrips: Boolean get() = classNames.any { DetClass.fromName(it) == DetClass.STRIP }
+
     companion object {
         val DEFAULT = ModelMeta("unknown", 640, listOf("tablet", "capsule", "box"), 0.40f, 0.5f)
 
@@ -64,6 +73,8 @@ data class ModelMeta(
                     classNames = names,
                     confThreshold = o.optDouble("conf_threshold", DEFAULT.confThreshold.toDouble()).toFloat(),
                     iouThreshold = o.optDouble("iou_threshold", DEFAULT.iouThreshold.toDouble()).toFloat(),
+                    groupA = o.optJSONArray("group_a")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet(),
+                    medicines = o.optJSONObject("medicines")?.let { m -> m.keys().asSequence().associateWith { m.getString(it) } } ?: emptyMap(),
                 )
             } catch (e: Exception) {
                 DEFAULT
@@ -78,19 +89,25 @@ data class ModelMeta(
  */
 class TfliteYoloCountingEngine private constructor(
     private val interpreter: Interpreter,
-    private val meta: ModelMeta,
+    private val modelMeta: ModelMeta,
 ) : CountingEngine {
-    override val version: String = meta.version
+    override val meta: ModelMeta? get() = modelMeta.takeIf { it.namesStrips }
+    override val version: String = modelMeta.version
     override val isAvailable: Boolean = true
     private val lock = Mutex()
 
     override suspend fun detect(bitmap: Bitmap): List<Detection> = withContext(Dispatchers.Default) {
         lock.withLock {
             val inputTensor = interpreter.getInputTensor(0)
-            val shape = inputTensor.shape() // [1, H, W, 3]
-            val size = if (shape.size == 4) shape[1] else meta.inputSize
+            val shape = inputTensor.shape() // [1, H, W, 3], or [1, 3, H, W] from newer (LiteRT) exports
+            val channelsFirst = shape.size == 4 && shape[1] == 3 && shape[3] != 3
+            val size = when {
+                shape.size != 4 -> modelMeta.inputSize
+                channelsFirst -> shape[2]
+                else -> shape[1]
+            }
             val lb = Letterbox.compute(bitmap.width, bitmap.height, size)
-            val input = toInput(bitmap, lb, size, inputTensor.dataType(), inputTensor.quantizationParams().scale, inputTensor.quantizationParams().zeroPoint)
+            val input = toInput(bitmap, lb, size, inputTensor.dataType(), inputTensor.quantizationParams().scale, inputTensor.quantizationParams().zeroPoint, channelsFirst)
 
             val outTensor = interpreter.getOutputTensor(0)
             val outShape = outTensor.shape()
@@ -112,12 +129,12 @@ class TfliteYoloCountingEngine private constructor(
                 else -> error("Unsupported output type ${outTensor.dataType()}")
             }
             val numClasses = (if (outShape[1] < outShape[2]) outShape[1] else outShape[2]) - 4
-            val raw = YoloDecoder.decode(floats, outShape, numClasses, meta.confThreshold, lb, bitmap.width, bitmap.height)
-            Nms.apply(raw, meta.iouThreshold)
+            val raw = YoloDecoder.decode(floats, outShape, numClasses, modelMeta.confThreshold, lb, bitmap.width, bitmap.height, modelMeta.classNames)
+            Nms.apply(raw, modelMeta.iouThreshold)
         }
     }
 
-    private fun toInput(src: Bitmap, lb: Letterbox, size: Int, type: DataType, scale: Float, zeroPoint: Int): ByteBuffer {
+    private fun toInput(src: Bitmap, lb: Letterbox, size: Int, type: DataType, scale: Float, zeroPoint: Int, channelsFirst: Boolean): ByteBuffer {
         val boxed = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(boxed)
         canvas.drawColor(Color.rgb(114, 114, 114))
@@ -128,6 +145,13 @@ class TfliteYoloCountingEngine private constructor(
         boxed.recycle()
         val bytesPer = if (type == DataType.FLOAT32) 4 else 1
         val buf = ByteBuffer.allocateDirect(size * size * 3 * bytesPer).order(ByteOrder.nativeOrder())
+        if (channelsFirst) {
+            require(type == DataType.FLOAT32) { "Channels-first input must be float32" }
+            // All red values, then all green, then all blue.
+            for (shift in intArrayOf(16, 8, 0)) for (p in pixels) buf.putFloat((p shr shift and 0xFF) / 255f)
+            buf.rewind()
+            return buf
+        }
         for (p in pixels) {
             val r = (p shr 16 and 0xFF) / 255f
             val g = (p shr 8 and 0xFF) / 255f
