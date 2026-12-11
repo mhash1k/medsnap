@@ -39,4 +39,6 @@ data class Detection(
     val cls: DetClass,
     val box: BBox,
     val confidence: Float,
+    /** The model's own class name (e.g. "alcet_5" for a strip, "pocket" for a tablet pocket). */
+    val label: String? = null,
 )

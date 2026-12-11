@@ -31,11 +31,20 @@ enum class AliasSource { OCR, VOICE, MANUAL }
 enum class UserRole { OWNER, STAFF }
 
 enum class DetClass {
-    TABLET, CAPSULE, BOX;
+    /** STRIP: a whole strip or cut piece of a known medicine, named by the strip model ([Detection.label]). */
+    TABLET, CAPSULE, BOX, STRIP;
 
-    val isPiece: Boolean get() = this != BOX
+    val isPiece: Boolean get() = this == TABLET || this == CAPSULE
 
     companion object {
-        fun fromIndex(index: Int): DetClass? = entries.getOrNull(index)
+        fun fromIndex(index: Int): DetClass? = entries.getOrNull(index)?.takeIf { it != STRIP }
+
+        /** "tablet", "pocket" -> TABLET; "capsule"; "box"; any other name is a medicine strip. */
+        fun fromName(name: String): DetClass = when (name.lowercase()) {
+            "tablet", "pocket", "pill" -> TABLET
+            "capsule" -> CAPSULE
+            "box" -> BOX
+            else -> STRIP
+        }
     }
 }

@@ -82,8 +82,8 @@ class SeedImporter @Inject constructor(
     }
 
     companion object {
-        /** 2: full Bangladesh catalog (~23k medicines). */
-        const val SEED_VERSION = 2
+        /** 2: full Bangladesh catalog (~23k medicines). 3: Novogain capsule. */
+        const val SEED_VERSION = 3
         const val KEY_SEED_VERSION = "seed_version"
         const val KEY_LAST_BACKUP = "last_backup"
     }

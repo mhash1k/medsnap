@@ -48,7 +48,13 @@ object YoloDecoder {
         letterbox: Letterbox,
         imageWidth: Int,
         imageHeight: Int,
+        classNames: List<String> = emptyList(),
     ): List<Detection> {
+        // Name-based classes when the model's names are known (strip model); otherwise the 3-class index order.
+        val byName = classNames.size == numClasses
+        fun classOf(i: Int): Pair<DetClass, String?>? =
+            if (byName) DetClass.fromName(classNames[i]) to classNames[i]
+            else DetClass.fromIndex(i)?.let { it to null }
         require(shape.size == 3) { "unexpected output rank ${shape.size}" }
         val channels = 4 + numClasses
         val channelsFirst = shape[1] == channels
@@ -69,7 +75,7 @@ object YoloDecoder {
                 if (s > bestS) { bestS = s; bestC = c }
             }
             if (bestC < 0 || bestS < confThreshold) continue
-            val cls = DetClass.fromIndex(bestC) ?: continue
+            val (cls, label) = classOf(bestC) ?: continue
             val cx = at(a, 0) * mul
             val cy = at(a, 1) * mul
             val w = at(a, 2) * mul
@@ -83,6 +89,7 @@ object YoloDecoder {
                     r.coerceIn(0f, imageWidth.toFloat()), b.coerceIn(0f, imageHeight.toFloat()),
                 ),
                 bestS,
+                label,
             )
         }
         return out

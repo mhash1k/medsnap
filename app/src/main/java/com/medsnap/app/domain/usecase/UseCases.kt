@@ -6,6 +6,9 @@ import com.medsnap.app.ai.count.CountingEngineHolder
 import com.medsnap.app.ai.group.DetectionGrouper
 import com.medsnap.app.ai.group.NameHit
 import com.medsnap.app.ai.group.ScanAssembler
+import com.medsnap.app.domain.model.DetClass
+import com.medsnap.app.ai.group.StripResolver
+import com.medsnap.app.ai.group.StripLabels
 import com.medsnap.app.ai.group.ScanLine
 import com.medsnap.app.ai.ocr.TextNormalizer
 import com.medsnap.app.ai.ocr.TextRecognizer
@@ -99,7 +102,26 @@ class ScanPhotoUseCase @Inject constructor(
             }
         }
         val oneMode = oneMedicineOverride ?: s.oneMedicineMode
-        val grouped = DetectionGrouper.group(dets, names, bitmap.width, bitmap.height, oneMode)
+        val flagEval = FlagEvaluator(s.thresholds)
+        val infoOf = { id: Long -> snap.medicines[id]?.toInfo() }
+        // Strip model: each strip box names a medicine and holds its tablet pockets. Text reading confirms
+        // the name; what the model does not cover goes on to the text-and-count grouping below.
+        val stripMeta = engine.meta
+        val strips = if (stripMeta != null && dets.any { it.cls == DetClass.STRIP }) {
+            val labelMeds = stripMeta.classNames.associateWith { label ->
+                (stripMeta.medicines[label]?.let(StripLabels::parse) ?: StripLabels.BUILT_IN[label])?.let { want ->
+                    snap.medicines.values.firstOrNull {
+                        it.brand.equals(want.brand, ignoreCase = true) &&
+                            StripLabels.normStrength(it.strength) == StripLabels.normStrength(want.strength) &&
+                            (want.form == null || it.form == want.form)
+                    }?.id
+                }
+            }
+            StripResolver(flagEval, { labelMeds[it] }, infoOf, stripMeta.groupA).resolve(dets, names)
+        } else null
+        val grouped = DetectionGrouper.group(
+            strips?.leftoverDetections ?: dets, strips?.leftoverNames ?: names, bitmap.width, bitmap.height, oneMode,
+        )
         // Brand-like names printed on the strips that are not in the medicine list (e.g. a newer medicine).
         val unknown = if (lineNames.isEmpty()) emptyList() else snap.matcher.unknownNames(
             allLines.map { it.text }, lineNames.map { it.text },
@@ -107,8 +129,7 @@ class ScanPhotoUseCase @Inject constructor(
             val box = allLines.firstOrNull { it.text.contains(name) }?.box
             ScanLine(null, emptyList(), name, 0, false, 0f, 0.0, SaleUnit.PIECE, 1, Flag.RED, box, emptyList())
         }
-        val lines = (ScanAssembler(FlagEvaluator(s.thresholds)) { id -> snap.medicines[id]?.toInfo() }
-            .assemble(grouped, engine.isAvailable) + unknown)
+        val lines = (strips?.lines.orEmpty() + ScanAssembler(flagEval, infoOf).assemble(grouped, engine.isAvailable) + unknown)
             .let { l -> if (l.isEmpty()) listOf(emptyLine(engine.isAvailable)) else l }
 
         val ocrJson = JSONArray().apply {
