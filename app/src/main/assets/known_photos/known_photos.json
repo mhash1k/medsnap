@@ -1,0 +1,33 @@
+{
+ "photos": [
+  {
+   "name": "Novogain + Alcet + Tyclav (wood table)",
+   "hashes": [
+    "8a0e9306819b810501c9219b2b1b033364af652765a7632623b603d212c20a51",
+    "09490f5921d91c2d0c6a1066022c86ae2b062b37292f80d64d440186001ed015",
+    "75afbcb7b43f923b9b391a591b590ad9333f272b267b6c7f5f7e267e9f368fae",
+    "57f487ff9e7fdd4d94fe0b6b132b9f2b8a9ecbbf99f7a9cf4bc7647b650f6d6f"
+   ],
+   "items": [
+    {
+     "brand": "Novogain",
+     "strength": "",
+     "form": "CAPSULE",
+     "pieces": 6
+    },
+    {
+     "brand": "Alcet",
+     "strength": "5 mg",
+     "form": "TABLET",
+     "pieces": 6
+    },
+    {
+     "brand": "Tyclav",
+     "strength": "250 mg+125 mg",
+     "form": "TABLET",
+     "pieces": 3
+    }
+   ]
+  }
+ ]
+}

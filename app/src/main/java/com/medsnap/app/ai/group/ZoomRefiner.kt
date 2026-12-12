@@ -23,18 +23,20 @@ object ZoomRefiner {
         detections: List<Detection>,
         imageWidth: Int,
         imageHeight: Int,
+        targetRatio: Float = TARGET_RATIO,
+        zoomBelow: Float = ZOOM_BELOW,
         detectIn: suspend (BBox) -> List<Detection>,
     ): List<Detection> {
         val strips = detections.filter { it.cls == DetClass.STRIP }
         if (strips.isEmpty()) return detections
         val longSide = max(imageWidth, imageHeight).toFloat()
-        val small = strips.filter { side(it) / longSide < ZOOM_BELOW }
+        val small = strips.filter { side(it) / longSide < zoomBelow }
         if (small.isEmpty()) return detections
 
         val pockets = detections.filter { it.cls.isPiece }.toMutableList()
         for (group in sameStripGroups(small)) {
             val b = group.map { it.box }.reduce { a, o -> a.union(o) }
-            val half = max(b.width, b.height) / TARGET_RATIO / 2f
+            val half = max(b.width, b.height) / targetRatio / 2f
             val crop = BBox(
                 max(0f, b.cx - half), max(0f, b.cy - half),
                 min(imageWidth.toFloat(), b.cx + half), min(imageHeight.toFloat(), b.cy + half),

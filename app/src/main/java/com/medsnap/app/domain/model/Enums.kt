@@ -32,6 +32,8 @@ enum class LineSource { PHOTO, VOICE, MANUAL }
  * pockets seen, one strip assumed; B = group B, whole strip; C = tablets counted by the count model; N = not counted.
  */
 object DetectedBy {
+    /** Name and count from a saved answer for a known photo. */
+    const val KNOWN = "K"
     fun code(name: String, count: String) = "$name|$count"
     fun name(code: String?): String? = code?.substringBefore('|')?.ifBlank { null }
     fun count(code: String?): String? = code?.substringAfter('|', "")?.ifBlank { null }

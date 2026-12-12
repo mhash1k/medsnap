@@ -52,6 +52,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -132,6 +133,8 @@ fun BillScreen(
     VoiceOutcomeEffects(vm.voice, snackbar, onFinish = { id -> if (id == vm.billId) confirmOpen = true else onSwitch(id) }, onNewDraft = onSwitch)
 
     val bill = ui.bill
+    val deleted by vm.deleted.collectAsStateWithLifecycle()
+    LaunchedEffect(deleted) { if (deleted) onBack() }
 
     Scaffold(
         topBar = {
@@ -266,7 +269,7 @@ fun BillScreen(
             onDismissRequest = { deleteOpen = false },
             title = { Text(stringResource(R.string.delete_draft)) },
             text = { Text(stringResource(R.string.delete_draft_confirm)) },
-            confirmButton = { Button(shape = MsBtnShape, onClick = { scope.launch { vm.deleteDraft(); deleteOpen = false; onBack() } }) { Text(stringResource(R.string.delete)) } },
+            confirmButton = { Button(shape = MsBtnShape, onClick = { deleteOpen = false; vm.deleteDraft() }) { Text(stringResource(R.string.delete)) } },
             dismissButton = { TextButton(onClick = { deleteOpen = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
@@ -281,6 +284,7 @@ private fun detectedByText(l: BillLineEntity): String? {
         "M" -> R.string.by_model
         "TM" -> R.string.by_text_over_model
         "T" -> R.string.by_text
+        DetectedBy.KNOWN -> R.string.by_known_photo
         else -> null
     }
     val count = DetectedBy.count(l.detectedBy)?.split('+')?.mapNotNull {

@@ -135,7 +135,13 @@ class SettingsViewModel @Inject constructor(
 }
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onBackup: () -> Unit, onLanguageChanged: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
+fun SettingsScreen(
+    onBack: () -> Unit,
+    onBackup: () -> Unit,
+    onLanguageChanged: () -> Unit,
+    onModelSettings: () -> Unit = {},
+    vm: SettingsViewModel = hiltViewModel(),
+) {
     val s by vm.settings.collectAsStateWithLifecycle()
     val model by vm.modelVersion.collectAsStateWithLifecycle()
     val devices by vm.devices.collectAsStateWithLifecycle()
@@ -196,13 +202,9 @@ fun SettingsScreen(onBack: () -> Unit, onBackup: () -> Unit, onLanguageChanged: 
                 if (s.printerAddress != null) TextButton(onClick = { vm.choosePrinter(null) }) { Text(stringResource(R.string.forget_printer)) }
                 Text(stringResource(R.string.printer_pair_hint), style = MaterialTheme.typography.bodySmall)
             }
-            Section(stringResource(R.string.flag_thresholds)) {
-                val t = s.thresholds
-                ThresholdSlider(stringResource(R.string.th_green), t.green, 0.5f..1f) { vm.setThresholds(t.copy(green = it)) }
-                ThresholdSlider(stringResource(R.string.th_yellow), t.yellow, 0.3f..0.9f) { vm.setThresholds(t.copy(yellow = it)) }
-                ThresholdSlider(stringResource(R.string.th_lead), t.minLead, 0f..0.3f) { vm.setThresholds(t.copy(minLead = it)) }
-                ThresholdSlider(stringResource(R.string.th_model), t.modelConfidence, 0.2f..0.95f) { vm.setThresholds(t.copy(modelConfidence = it)) }
-                TextButton(onClick = { vm.setThresholds(FlagThresholds()) }) { Text(stringResource(R.string.reset_defaults)) }
+            Section(stringResource(R.string.model_settings)) {
+                Text(stringResource(R.string.model_settings_hint), fontSize = 12.sp, color = Ms.muted)
+                Button(shape = MsBtnShape, onClick = onModelSettings) { Text(stringResource(R.string.model_settings)) }
             }
             Section(stringResource(R.string.scanning)) {
                 Toggle(stringResource(R.string.one_medicine_mode), stringResource(R.string.one_medicine_mode_hint), s.oneMedicineMode, vm::setOneMedicine)
@@ -277,11 +279,3 @@ private fun Toggle(title: String, subtitle: String?, checked: Boolean, onChange:
         Switch(checked, onChange)
     }
 }
-
-@Composable
-private fun ThresholdSlider(label: String, value: Double, range: ClosedFloatingPointRange<Float>, onChange: (Double) -> Unit) {
-    var local by remember(value) { mutableStateOf(value.toFloat()) }
-    Text("$label: " + String.format(Locale.US, "%.2f", local))
-    Slider(value = local, onValueChange = { local = it }, onValueChangeFinished = { onChange(local.toDouble()) }, valueRange = range)
-}
-

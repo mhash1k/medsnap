@@ -9,6 +9,10 @@ import com.medsnap.app.ai.group.ScanAssembler
 import com.medsnap.app.domain.model.DetClass
 import com.medsnap.app.ai.group.StripResolver
 import com.medsnap.app.ai.group.ZoomRefiner
+import com.medsnap.app.ai.known.KnownPhoto
+import com.medsnap.app.ai.known.KnownPhotoStore
+import com.medsnap.app.ai.match.MatchCandidate
+import com.medsnap.app.domain.model.DetectedBy
 import com.medsnap.app.domain.model.BBox
 import com.medsnap.app.ai.group.StripLabels
 import com.medsnap.app.ai.group.ScanLine
@@ -62,24 +66,48 @@ class ScanPhotoUseCase @Inject constructor(
     private val matcher: MatcherProvider,
     private val settings: SettingsStore,
     private val scans: ScanRepository,
+    private val known: KnownPhotoStore,
 ) {
     suspend operator fun invoke(path: String, oneMedicineOverride: Boolean? = null): ScanOutput = withContext(Dispatchers.Default) {
         val start = System.currentTimeMillis()
-        val bitmap = decode(path)
         val s = settings.current()
+        val t = s.tuning
+        val bitmap = decode(path, t.maxPhotoSide)
         val engine = engines.engine
+        val rawSnap = matcher.current()
+        // A photo with a saved answer (Model settings > Known photos) gets that answer, marked as such on the bill.
+        if (t.knownPhotos) {
+            runCatching { known.match(bitmap) }.getOrNull()?.let { photo ->
+                val lines = knownLines(photo, rawSnap)
+                if (lines.isNotEmpty()) {
+                    val scanId = scans.insert(
+                        ScanEntity(
+                            // Not kept for training: nothing was detected on it, so it would teach "no medicine here".
+                            imagePath = null, imageWidth = bitmap.width, imageHeight = bitmap.height,
+                            modelVersion = engine.version, ocrRawJson = "[]", detectionsJson = "[]",
+                        ),
+                    )
+                    return@withContext ScanOutput(scanId, path, bitmap.width, bitmap.height, lines, engine.version, engine.isAvailable, System.currentTimeMillis() - start)
+                }
+            }
+        }
+        val conf = t.detectConfidence?.toFloat()
+        val iou = t.overlapIou.toFloat()
         val (blocks, dets) = coroutineScope {
             val ocr = async { runCatching { recognizer.recognize(bitmap) }.getOrDefault(emptyList()) }
             val det = async {
                 runCatching {
-                    val first = engine.detect(bitmap)
-                    if (engine.meta == null) first
-                    else ZoomRefiner.refine(first, bitmap.width, bitmap.height) { b -> engine.detect(cropOf(bitmap, b)) }
+                    val first = engine.detect(bitmap, conf, iou)
+                    if (engine.meta == null || !t.zoomEnabled) first
+                    else ZoomRefiner.refine(first, bitmap.width, bitmap.height, t.zoomStripShare.toFloat(), t.zoomBelow.toFloat()) { b ->
+                        engine.detect(cropOf(bitmap, b), conf, iou)
+                    }
                 }.getOrDefault(emptyList())
             }
             ocr.await() to det.await()
         }
-        val snap = matcher.current()
+        // "Only medicines in stock" off: photos match the whole list, like voice.
+        val snap = if (t.inStockOnly) rawSnap else rawSnap.copy(photoMatcher = rawSnap.matcher, inStock = null)
         val fullText = blocks.joinToString(" ") { it.text }
         // One name per printed brand line, so two medicines that OCR puts in one text block both come out.
         val allLines = blocks.flatMap { b -> b.lines.filterNot { TextNormalizer.isNoise(it.text) } }
@@ -125,7 +153,7 @@ class ScanPhotoUseCase @Inject constructor(
                     }?.id?.takeIf(snap::photoAllows)
                 }
             }
-            StripResolver(flagEval, { labelMeds[it] }, infoOf, stripMeta.groupA).resolve(dets, names)
+            StripResolver(flagEval, { labelMeds[it] }, infoOf, stripMeta.groupA, t.modelAloneMin.toFloat(), t.agreeMargin).resolve(dets, names)
         } else null
         val grouped = DetectionGrouper.group(
             strips?.leftoverDetections ?: dets, strips?.leftoverNames ?: names, bitmap.width, bitmap.height, oneMode,
@@ -183,11 +211,24 @@ class ScanPhotoUseCase @Inject constructor(
         return Bitmap.createBitmap(src, l, t, w, h)
     }
 
-    private fun decode(path: String): Bitmap {
+    /** Saved answer -> green bill lines, matched to the medicine list like the strip model's labels. */
+    private fun knownLines(photo: KnownPhoto, snap: MatcherProvider.Snapshot): List<ScanLine> = photo.items.mapNotNull { item ->
+        val med = snap.medicines.values.firstOrNull {
+            it.brand.equals(item.brand, ignoreCase = true) &&
+                StripLabels.normStrength(it.strength) == StripLabels.normStrength(item.strength) &&
+                (item.form == null || it.form == item.form)
+        } ?: return@mapNotNull null
+        ScanLine(
+            med.id, listOf(MatchCandidate(med.id, 1.0)), null, item.pieces, false, 1f, 1.0,
+            SaleUnit.PIECE, item.pieces, Flag.GREEN, null, emptyList(), DetectedBy.code(DetectedBy.KNOWN, DetectedBy.KNOWN),
+        )
+    }
+
+    private fun decode(path: String, maxSide: Int): Bitmap {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, o)
         var sample = 1
-        while (maxOf(o.outWidth, o.outHeight) / sample > 2400) sample *= 2
+        while (maxOf(o.outWidth, o.outHeight) / sample > maxSide.coerceAtLeast(640)) sample *= 2
         return BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
             ?: error("Cannot read photo ${File(path).name}")
     }
