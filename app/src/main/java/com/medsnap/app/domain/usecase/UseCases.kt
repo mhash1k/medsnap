@@ -8,6 +8,8 @@ import com.medsnap.app.ai.group.NameHit
 import com.medsnap.app.ai.group.ScanAssembler
 import com.medsnap.app.domain.model.DetClass
 import com.medsnap.app.ai.group.StripResolver
+import com.medsnap.app.ai.group.ZoomRefiner
+import com.medsnap.app.domain.model.BBox
 import com.medsnap.app.ai.group.StripLabels
 import com.medsnap.app.ai.group.ScanLine
 import com.medsnap.app.ai.ocr.TextNormalizer
@@ -68,7 +70,13 @@ class ScanPhotoUseCase @Inject constructor(
         val engine = engines.engine
         val (blocks, dets) = coroutineScope {
             val ocr = async { runCatching { recognizer.recognize(bitmap) }.getOrDefault(emptyList()) }
-            val det = async { runCatching { engine.detect(bitmap) }.getOrDefault(emptyList()) }
+            val det = async {
+                runCatching {
+                    val first = engine.detect(bitmap)
+                    if (engine.meta == null) first
+                    else ZoomRefiner.refine(first, bitmap.width, bitmap.height) { b -> engine.detect(cropOf(bitmap, b)) }
+                }.getOrDefault(emptyList())
+            }
             ocr.await() to det.await()
         }
         val snap = matcher.current()
@@ -159,6 +167,14 @@ class ScanPhotoUseCase @Inject constructor(
     private companion object {
         /** How far (in text heights) from a name line to look for its strength. */
         const val CONTEXT_REACH = 4f
+    }
+
+    private fun cropOf(src: Bitmap, b: BBox): Bitmap {
+        val l = b.left.toInt().coerceIn(0, src.width - 1)
+        val t = b.top.toInt().coerceIn(0, src.height - 1)
+        val w = (b.right.toInt() - l).coerceIn(1, src.width - l)
+        val h = (b.bottom.toInt() - t).coerceIn(1, src.height - t)
+        return Bitmap.createBitmap(src, l, t, w, h)
     }
 
     private fun decode(path: String): Bitmap {
