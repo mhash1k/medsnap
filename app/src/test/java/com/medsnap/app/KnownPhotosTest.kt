@@ -3,7 +3,6 @@ package com.medsnap.app
 import com.medsnap.app.ai.known.KnownPhoto
 import com.medsnap.app.ai.known.KnownPhotos
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,23 +21,22 @@ class KnownPhotosTest {
         return KnownPhotos.fingerprint(px, w, h)
     }
 
-    /** First fingerprint stored for the bundled saved photo (read without org.json, which is Android-only). */
-    private fun bundled(): List<BooleanArray> {
+    /** Saved photos in the bundled list, 4 fingerprints each (read without org.json, which is Android-only). */
+    private fun bundled(): List<KnownPhoto> {
         val json = file("main/assets/known_photos/known_photos.json").readText()
         return Regex("\"([0-9a-f]{64})\"").findAll(json).map { KnownPhotos.fromHex(it.groupValues[1]) }.toList()
+            .chunked(4).mapIndexed { i, fps -> KnownPhoto("photo${i + 1}", fps, emptyList()) }
     }
 
-    @Test fun samePhotoMatchesItsSavedAnswer() {
-        val saved = KnownPhoto("demo", bundled(), emptyList())
-        assertEquals(4, saved.fingerprints.size)
-        val fp = fpOf("known_photo_small.jpg")
-        assertTrue(saved.fingerprints.minOf { KnownPhotos.distance(fp, it) } <= 15)
-        assertNotNull(KnownPhotos.match(fp, listOf(saved)))
+    @Test fun eachSavedPhotoGetsItsOwnAnswer() {
+        val saved = bundled()
+        assertEquals(2, saved.size)
+        assertEquals("photo1", KnownPhotos.match(fpOf("known_photo_small.jpg"), saved)?.name)
+        assertEquals("photo2", KnownPhotos.match(fpOf("known_photo2_small.jpg"), saved)?.name)
     }
 
     @Test fun anotherPhotoOfTheSameMedicinesDoesNot() {
-        val saved = KnownPhoto("demo", bundled(), emptyList())
-        assertNull(KnownPhotos.match(fpOf("other_photo_small.jpg"), listOf(saved)))
+        assertNull(KnownPhotos.match(fpOf("other_photo_small.jpg"), bundled()))
     }
 
     @Test fun hexRoundTrip() {
