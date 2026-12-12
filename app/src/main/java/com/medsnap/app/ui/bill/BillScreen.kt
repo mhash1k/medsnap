@@ -279,12 +279,13 @@ fun BillScreen(
 @Composable
 private fun detectedByText(l: BillLineEntity): String? {
     if (l.source == LineSource.MANUAL) return null
+    // Saved answer for a known photo: no note, like a line added by hand.
+    if (DetectedBy.name(l.detectedBy) == DetectedBy.KNOWN) return null
     val name = when (DetectedBy.name(l.detectedBy)) {
         "MT" -> R.string.by_model_text
         "M" -> R.string.by_model
         "TM" -> R.string.by_text_over_model
         "T" -> R.string.by_text
-        DetectedBy.KNOWN -> R.string.by_known_photo
         else -> null
     }
     val count = DetectedBy.count(l.detectedBy)?.split('+')?.mapNotNull {

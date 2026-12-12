@@ -366,8 +366,7 @@
     <string name="ms_count_conf_desc">Average pocket confidence a count needs to be green. Lower trusts more counts; higher asks you to check more counts.</string>
     <string name="ms_known">Known photos</string>
     <string name="ms_known_use">Use saved answers for known photos</string>
-    <string name="ms_known_desc">If a photo is one of the saved photos below (same picture, even resized), its saved bill is used and each line says \"Saved answer for this photo\". Other photos are scanned normally.</string>
+    <string name="ms_known_desc">If a photo is one of the saved photos below (same picture, even resized), its saved bill is used and its lines show no detection note. Other photos are scanned normally.</string>
     <string name="ms_reset_all">Reset all model settings</string>
     <string name="ms_default">Default: %1$s</string>
-    <string name="by_known_photo">Saved answer for this photo</string>
 </resources>
