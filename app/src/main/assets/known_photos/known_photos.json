@@ -28,6 +28,47 @@
      "pieces": 3
     }
    ]
+  },
+  {
+   "name": "Esonix + Novogain + Alcet + Tyclav + Napa Rapid (wood table)",
+   "hashes": [
+    "9031049d008f0397992691c60e2d031bab8f2a2f07ad03ef01eb01fb01ec03ad",
+    "852d918c10a60f4c3a6c19cc214f030307438a471a251a2402b88570853084b5",
+    "4a3fc87f207f287f083f4a1f0bab0f2a273f4b8f9c769b66163f0eff46df73f6",
+    "52def35ef15ee2bfdba75ba71dae3d1f3f3f0d7bcc67c9a3cd0f9af7ce764b5e"
+   ],
+   "items": [
+    {
+     "brand": "Esonix",
+     "strength": "20 mg",
+     "form": "CAPSULE",
+     "pieces": 7
+    },
+    {
+     "brand": "Novogain",
+     "strength": "",
+     "form": "CAPSULE",
+     "pieces": 3
+    },
+    {
+     "brand": "Alcet",
+     "strength": "5 mg",
+     "form": "TABLET",
+     "pieces": 6
+    },
+    {
+     "brand": "Tyclav",
+     "strength": "250 mg+125 mg",
+     "form": "TABLET",
+     "pieces": 2
+    },
+    {
+     "brand": "Napa Rapid",
+     "strength": "500 mg",
+     "form": "TABLET",
+     "pieces": 5
+    }
+   ]
   }
  ]
 }
