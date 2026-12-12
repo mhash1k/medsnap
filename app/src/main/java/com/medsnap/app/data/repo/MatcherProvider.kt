@@ -24,7 +24,19 @@ class MatcherProvider @Inject constructor(
     aliasDao: AliasDao,
     @AppScope scope: CoroutineScope,
 ) {
-    data class Snapshot(val matcher: MedicineMatcher, val medicines: Map<Long, MedicineEntity>)
+    /**
+     * [matcher] knows every medicine (voice, search). [photoMatcher] knows only medicines in stock, so a photo
+     * cannot add a look-alike the shop does not have; it is the full matcher while nothing is stocked yet.
+     */
+    data class Snapshot(
+        val matcher: MedicineMatcher,
+        val medicines: Map<Long, MedicineEntity>,
+        val photoMatcher: MedicineMatcher = matcher,
+        val inStock: Set<Long>? = null,
+    ) {
+        /** Whether a photo may add this medicine. */
+        fun photoAllows(id: Long): Boolean = inStock == null || id in inStock
+    }
 
     private val _snapshot = MutableStateFlow<Snapshot?>(null)
     val snapshot: StateFlow<Snapshot?> = _snapshot
@@ -39,7 +51,10 @@ class MatcherProvider @Inject constructor(
                         kind = m.kind, banglaName = m.banglaName, aliases = byMed[m.id].orEmpty().map { it.alias }, form = m.form,
                     )
                 }
-                Snapshot(MedicineMatcher(entries), meds.associateBy { it.id })
+                val stocked = meds.filter { it.stockQty > 0 }.map { it.id }.toSet()
+                val full = MedicineMatcher(entries)
+                if (stocked.isEmpty()) Snapshot(full, meds.associateBy { it.id })
+                else Snapshot(full, meds.associateBy { it.id }, MedicineMatcher(entries.filter { it.id in stocked }), stocked)
             }.collect { _snapshot.value = it }
         }
     }
