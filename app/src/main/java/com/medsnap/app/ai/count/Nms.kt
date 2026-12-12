@@ -3,6 +3,7 @@ package com.medsnap.app.ai.count
 import com.medsnap.app.domain.model.BBox
 import com.medsnap.app.domain.model.DetClass
 import com.medsnap.app.domain.model.Detection
+import com.medsnap.app.domain.model.RotatedBox
 import kotlin.math.max
 import kotlin.math.min
 
@@ -15,7 +16,7 @@ object Nms {
             while (sorted.isNotEmpty()) {
                 val best = sorted.removeAt(0)
                 out += best
-                sorted.removeAll { it.box.iou(best.box) > iouThreshold }
+                sorted.removeAll { it.iou(best) > iouThreshold }
             }
         }
         return out.sortedByDescending { it.confidence }
@@ -49,6 +50,8 @@ object YoloDecoder {
         imageWidth: Int,
         imageHeight: Int,
         classNames: List<String> = emptyList(),
+        /** Oriented model: an angle (radians) follows the class scores. */
+        oriented: Boolean = false,
     ): List<Detection> {
         // Name-based classes when the model's names are known (strip model); otherwise the 3-class index order.
         val byName = classNames.size == numClasses
@@ -56,7 +59,7 @@ object YoloDecoder {
             if (byName) DetClass.fromName(classNames[i]) to classNames[i]
             else DetClass.fromIndex(i)?.let { it to null }
         require(shape.size == 3) { "unexpected output rank ${shape.size}" }
-        val channels = 4 + numClasses
+        val channels = 4 + numClasses + (if (oriented) 1 else 0)
         val channelsFirst = shape[1] == channels
         val n = if (channelsFirst) shape[2] else shape[1]
         fun at(anchor: Int, ch: Int): Float =
@@ -80,6 +83,21 @@ object YoloDecoder {
             val cy = at(a, 1) * mul
             val w = at(a, 2) * mul
             val h = at(a, 3) * mul
+            if (oriented) {
+                // Letterboxing is a uniform scale and shift, so the angle is unchanged.
+                val (icx, icy) = letterbox.toImage(cx, cy)
+                val r = RotatedBox(icx, icy, w / letterbox.scale, h / letterbox.scale, at(a, 4 + numClasses))
+                val bb = r.bounds()
+                out += Detection(
+                    cls,
+                    BBox(
+                        bb.left.coerceIn(0f, imageWidth.toFloat()), bb.top.coerceIn(0f, imageHeight.toFloat()),
+                        bb.right.coerceIn(0f, imageWidth.toFloat()), bb.bottom.coerceIn(0f, imageHeight.toFloat()),
+                    ),
+                    bestS, label, r,
+                )
+                continue
+            }
             val (l, t) = letterbox.toImage(cx - w / 2, cy - h / 2)
             val (r, b) = letterbox.toImage(cx + w / 2, cy + h / 2)
             out += Detection(

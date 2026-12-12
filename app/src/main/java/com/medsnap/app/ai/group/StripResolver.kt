@@ -81,10 +81,11 @@ class StripResolver(
         val pieces = mutableListOf<Piece>()
 
         for (s in strips) {
-            val region = s.box.expand(0.1f * max(s.box.width, s.box.height))
-            val mine = pockets.filter { it !in usedPockets && region.contains(it.box.cx, it.box.cy) }
+            // Tilted strips (oriented models) are tested along their own axes, so a neighbour's pockets stay out.
+            val margin = 0.1f * (s.obb?.let { minOf(it.w, it.h) } ?: max(s.box.width, s.box.height))
+            val mine = pockets.filter { it !in usedPockets && s.containsPoint(it.cx, it.cy, margin) }
             usedPockets += mine
-            val near = names.filter { it !in usedNames && it.candidates.isNotEmpty() && region.contains(it.box.cx, it.box.cy) }
+            val near = names.filter { it !in usedNames && it.candidates.isNotEmpty() && s.containsPoint(it.box.cx, it.box.cy, margin) }
             usedNames += near
             val modelId = s.label?.let(medicineFor)
             val ocrBest = GroupingDedupe.best(near)

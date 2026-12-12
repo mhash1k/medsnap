@@ -56,6 +56,8 @@ data class ModelMeta(
     val groupA: Set<String> = emptySet(),
     /** Optional label -> "Brand|strength|FORM" from model_meta.json, overriding the app's built-in list. */
     val medicines: Map<String, String> = emptyMap(),
+    /** "detect" or "obb" (tilted boxes). */
+    val task: String = "detect",
 ) {
     val namesStrips: Boolean get() = classNames.any { DetClass.fromName(it) == DetClass.STRIP }
 
@@ -75,6 +77,7 @@ data class ModelMeta(
                     iouThreshold = o.optDouble("iou_threshold", DEFAULT.iouThreshold.toDouble()).toFloat(),
                     groupA = o.optJSONArray("group_a")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet(),
                     medicines = o.optJSONObject("medicines")?.let { m -> m.keys().asSequence().associateWith { m.getString(it) } } ?: emptyMap(),
+                    task = o.optString("task", "detect"),
                 )
             } catch (e: Exception) {
                 DEFAULT
@@ -128,8 +131,14 @@ class TfliteYoloCountingEngine private constructor(
                 }
                 else -> error("Unsupported output type ${outTensor.dataType()}")
             }
-            val numClasses = (if (outShape[1] < outShape[2]) outShape[1] else outShape[2]) - 4
-            val raw = YoloDecoder.decode(floats, outShape, numClasses, modelMeta.confThreshold, lb, bitmap.width, bitmap.height, modelMeta.classNames)
+            val outChannels = if (outShape[1] < outShape[2]) outShape[1] else outShape[2]
+            val named = modelMeta.classNames.size
+            // An oriented (OBB) model has one more channel than 4 + classes: the angle.
+            val oriented = modelMeta.task == "obb" || (named > 0 && outChannels == 5 + named)
+            val numClasses = if (named > 0 && outChannels - 4 - (if (oriented) 1 else 0) == named) named else outChannels - 4
+            val raw = YoloDecoder.decode(
+                floats, outShape, numClasses, modelMeta.confThreshold, lb, bitmap.width, bitmap.height, modelMeta.classNames, oriented,
+            )
             Nms.apply(raw, modelMeta.iouThreshold)
         }
     }
