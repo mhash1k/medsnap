@@ -91,9 +91,26 @@ class BillViewModel @Inject constructor(
     fun setDiscount(type: DiscountType?, value: Long) { viewModelScope.launch { bills.setDiscount(billId, type, value) } }
     fun setLabel(label: String) { viewModelScope.launch { bills.setLabel(billId, label) } }
 
-    suspend fun deleteDraft() {
-        bills.deleteDraft(billId)
-        drafts.setActive(null)
+    private val _deleted = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** True once this draft is gone; the screen then leaves exactly once. */
+    val deleted: StateFlow<Boolean> = _deleted
+    private var deleting = false
+
+    /**
+     * Runs in the view model, not the screen, so leaving the screen cannot cut it off half way, and a second tap
+     * (or a voice result landing meanwhile) cannot start it twice.
+     */
+    fun deleteDraft() {
+        if (deleting) return
+        deleting = true
+        voice.stop()
+        viewModelScope.launch {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                bills.deleteDraft(billId)
+                if (settings.value.activeDraftId == billId) drafts.setActive(null)
+            }
+            _deleted.value = true
+        }
     }
 
     suspend fun confirm(): ConfirmResult {

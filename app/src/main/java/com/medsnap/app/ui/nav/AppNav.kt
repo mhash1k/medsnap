@@ -54,6 +54,7 @@ import com.medsnap.app.ui.medicines.MedicinesScreen
 import com.medsnap.app.ui.more.MoreScreen
 import com.medsnap.app.ui.receipt.ReceiptScreen
 import com.medsnap.app.ui.scan.ScanScreen
+import com.medsnap.app.ui.settings.ModelSettingsScreen
 import com.medsnap.app.ui.settings.SettingsScreen
 import com.medsnap.app.ui.setup.LanguageScreen
 import com.medsnap.app.ui.setup.ShopSetupScreen
@@ -69,6 +70,7 @@ object Routes {
     const val LOW_STOCK = "low_stock"
     const val DASHBOARD = "dashboard"
     const val SETTINGS = "settings"
+    const val MODEL_SETTINGS = "model_settings"
     const val BACKUP = "backup"
 
     fun camera(billId: Long) = "camera/$billId"
@@ -186,7 +188,8 @@ fun AppNav(setupDone: Boolean, shopName: String, openOnStart: String?, onLanguag
                 val confirm = e.arguments?.getBoolean("confirm") ?: false
                 BillScreen(
                     openConfirm = confirm,
-                    onBack = { nav.popBackStack() },
+                    // Pop only while this bill is on top, so a double tap or a late callback never pops Home too.
+                    onBack = { if (nav.currentBackStackEntry?.id == e.id) nav.popBackStack() },
                     onPhoto = { nav.navigate(Routes.camera(it)) },
                     onConfirmed = { id -> nav.navigate(Routes.receipt(id)) { popUpTo("bill/{billId}?confirm={confirm}") { inclusive = true } } },
                     onSwitch = { id -> nav.navigate(Routes.bill(id)) { popUpTo("bill/{billId}?confirm={confirm}") { inclusive = true } } },
@@ -210,8 +213,12 @@ fun AppNav(setupDone: Boolean, shopName: String, openOnStart: String?, onLanguag
             composable(Routes.LOW_STOCK) { LowStockScreen(onBack = { nav.popBackStack() }, onStock = { nav.navigate(Routes.stock(it)) }) }
             composable(Routes.DASHBOARD) { DashboardScreen(onBack = { nav.popBackStack() }, onStock = { nav.navigate(Routes.stock(it)) }) }
             composable(Routes.SETTINGS) {
-                SettingsScreen(onBack = { nav.popBackStack() }, onBackup = { nav.navigate(Routes.BACKUP) }, onLanguageChanged = onLanguageChanged)
+                SettingsScreen(
+                    onBack = { nav.popBackStack() }, onBackup = { nav.navigate(Routes.BACKUP) }, onLanguageChanged = onLanguageChanged,
+                    onModelSettings = { nav.navigate(Routes.MODEL_SETTINGS) },
+                )
             }
+            composable(Routes.MODEL_SETTINGS) { ModelSettingsScreen(onBack = { nav.popBackStack() }) }
             composable(Routes.BACKUP) { BackupScreen(onBack = { nav.popBackStack() }) }
         }
     }

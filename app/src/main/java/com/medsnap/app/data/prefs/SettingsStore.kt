@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.medsnap.app.domain.flags.FlagThresholds
+import com.medsnap.app.domain.tuning.ModelTuning
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -35,6 +36,7 @@ data class AppSettings(
     val speakAnswers: Boolean = false,
     val draftReminderHours: Int = 12,
     val activeDraftId: Long? = null,
+    val tuning: ModelTuning = ModelTuning(),
 ) {
     val isBangla: Boolean get() = language == LANG_BN
 
@@ -63,6 +65,16 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
         val speak = booleanPreferencesKey("speak_answers")
         val reminderHours = intPreferencesKey("draft_reminder_hours")
         val activeDraft = longPreferencesKey("active_draft_id")
+        val tConf = doublePreferencesKey("tune_detect_conf")
+        val tIou = doublePreferencesKey("tune_overlap_iou")
+        val tZoom = booleanPreferencesKey("tune_zoom")
+        val tZoomShare = doublePreferencesKey("tune_zoom_share")
+        val tZoomBelow = doublePreferencesKey("tune_zoom_below")
+        val tAlone = doublePreferencesKey("tune_model_alone_min")
+        val tAgree = doublePreferencesKey("tune_agree_margin")
+        val tStock = booleanPreferencesKey("tune_in_stock_only")
+        val tKnown = booleanPreferencesKey("tune_known_photos")
+        val tSide = intPreferencesKey("tune_max_photo_side")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -86,6 +98,20 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
             speakAnswers = p[K.speak] ?: false,
             draftReminderHours = p[K.reminderHours] ?: 12,
             activeDraftId = p[K.activeDraft]?.takeIf { it > 0 },
+            tuning = ModelTuning.DEFAULT.let { t ->
+                ModelTuning(
+                    detectConfidence = p[K.tConf],
+                    overlapIou = p[K.tIou] ?: t.overlapIou,
+                    zoomEnabled = p[K.tZoom] ?: t.zoomEnabled,
+                    zoomStripShare = p[K.tZoomShare] ?: t.zoomStripShare,
+                    zoomBelow = p[K.tZoomBelow] ?: t.zoomBelow,
+                    modelAloneMin = p[K.tAlone] ?: t.modelAloneMin,
+                    agreeMargin = p[K.tAgree] ?: t.agreeMargin,
+                    inStockOnly = p[K.tStock] ?: t.inStockOnly,
+                    knownPhotos = p[K.tKnown] ?: t.knownPhotos,
+                    maxPhotoSide = p[K.tSide] ?: t.maxPhotoSide,
+                )
+            },
         )
     }
 
@@ -125,6 +151,15 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
     suspend fun setCollectTrainingData(v: Boolean) { context.dataStore.edit { it[K.collect] = v } }
     suspend fun setSpeakAnswers(v: Boolean) { context.dataStore.edit { it[K.speak] = v } }
     suspend fun setDraftReminderHours(v: Int) { context.dataStore.edit { it[K.reminderHours] = v.coerceIn(1, 72) } }
+
+    suspend fun setTuning(t: ModelTuning) {
+        context.dataStore.edit {
+            if (t.detectConfidence == null) it.remove(K.tConf) else it[K.tConf] = t.detectConfidence
+            it[K.tIou] = t.overlapIou; it[K.tZoom] = t.zoomEnabled; it[K.tZoomShare] = t.zoomStripShare
+            it[K.tZoomBelow] = t.zoomBelow; it[K.tAlone] = t.modelAloneMin; it[K.tAgree] = t.agreeMargin
+            it[K.tStock] = t.inStockOnly; it[K.tKnown] = t.knownPhotos; it[K.tSide] = t.maxPhotoSide
+        }
+    }
 
     suspend fun setActiveDraft(id: Long?) {
         context.dataStore.edit { if (id == null) it.remove(K.activeDraft) else it[K.activeDraft] = id }

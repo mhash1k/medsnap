@@ -37,6 +37,10 @@ interface CountingEngine {
     /** Set when the model names medicine strips (labels other than tablet / capsule / box / pocket). */
     val meta: ModelMeta? get() = null
     suspend fun detect(bitmap: Bitmap): List<Detection>
+    /** Same, with the confidence and overlap (NMS IoU) from Model settings instead of the model's own. */
+    suspend fun detect(bitmap: Bitmap, confidence: Float?, overlapIou: Float?): List<Detection> = detect(bitmap)
+    /** The model's own detection confidence (model_meta.json), shown in Model settings. */
+    val defaultConfidence: Float? get() = null
 }
 
 /** No model shipped yet: returns nothing, so every count is yellow and entered by hand. */
@@ -99,7 +103,11 @@ class TfliteYoloCountingEngine private constructor(
     override val isAvailable: Boolean = true
     private val lock = Mutex()
 
-    override suspend fun detect(bitmap: Bitmap): List<Detection> = withContext(Dispatchers.Default) {
+    override val defaultConfidence: Float get() = modelMeta.confThreshold
+
+    override suspend fun detect(bitmap: Bitmap): List<Detection> = detect(bitmap, null, null)
+
+    override suspend fun detect(bitmap: Bitmap, confidence: Float?, overlapIou: Float?): List<Detection> = withContext(Dispatchers.Default) {
         lock.withLock {
             val inputTensor = interpreter.getInputTensor(0)
             val shape = inputTensor.shape() // [1, H, W, 3], or [1, 3, H, W] from newer (LiteRT) exports
@@ -137,9 +145,9 @@ class TfliteYoloCountingEngine private constructor(
             val oriented = modelMeta.task == "obb" || (named > 0 && outChannels == 5 + named)
             val numClasses = if (named > 0 && outChannels - 4 - (if (oriented) 1 else 0) == named) named else outChannels - 4
             val raw = YoloDecoder.decode(
-                floats, outShape, numClasses, modelMeta.confThreshold, lb, bitmap.width, bitmap.height, modelMeta.classNames, oriented,
+                floats, outShape, numClasses, confidence ?: modelMeta.confThreshold, lb, bitmap.width, bitmap.height, modelMeta.classNames, oriented,
             )
-            Nms.apply(raw, modelMeta.iouThreshold)
+            Nms.apply(raw, overlapIou ?: modelMeta.iouThreshold)
         }
     }
 

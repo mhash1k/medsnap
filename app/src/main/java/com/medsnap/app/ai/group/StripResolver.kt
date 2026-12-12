@@ -59,6 +59,8 @@ class StripResolver(
     private val medicineFor: (String) -> Long?,
     private val infoOf: (Long) -> MedicineInfo?,
     private val groupA: Set<String>,
+    private val modelAloneMin: Float = MODEL_ALONE_MIN,
+    private val agreeMargin: Double = AGREE_MARGIN,
 ) {
     data class Result(val lines: List<ScanLine>, val leftoverNames: List<NameHit>, val leftoverDetections: List<Detection>)
 
@@ -97,7 +99,7 @@ class StripResolver(
             val piece = when {
                 // The text on the strip says the same, or lists the model's pick among its close options
                 // (same brand, strength not readable): certain.
-                modelId != null && near.any { h -> h.topId == modelId || h.candidates.any { it.id == modelId && it.score >= h.topScore - AGREE_MARGIN } } ->
+                modelId != null && near.any { h -> h.topId == modelId || h.candidates.any { it.id == modelId && it.score >= h.topScore - agreeMargin } } ->
                     Piece("MT", modelId, listOf(MatchCandidate(modelId, 1.0)) + others(near, modelId), Flag.GREEN, mine, s, text)
                 // The text names another medicine: believe the text, keep the model's guess as an option.
                 ocrBest != null -> {
@@ -107,7 +109,7 @@ class StripResolver(
                     Piece(if (modelId == null) "T" else "TM", ocrBest.topId, cands, nf, mine, s, text)
                 }
                 // No readable text: the model alone, only when very sure, and still to be checked.
-                modelId != null && s.confidence >= MODEL_ALONE_MIN ->
+                modelId != null && s.confidence >= modelAloneMin ->
                     Piece("M", modelId, listOf(MatchCandidate(modelId, s.confidence.toDouble())), Flag.YELLOW, mine, s, text)
                 // Not sure: unknown medicine, with the model's guess offered.
                 else -> Piece("M", null, listOfNotNull(modelId?.let { MatchCandidate(it, s.confidence.toDouble()) }), Flag.RED, mine, s, text)
