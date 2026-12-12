@@ -51,8 +51,8 @@ object StripLabels {
 /**
  * Turns strip-model detections into scan lines. Each strip box is one medicine piece; its tablets are the pocket
  * boxes inside it (or one whole strip when its pockets were not trained). A name from the model is trusted only
- * when the text read on that strip agrees, or when nothing was read there and the model is very sure; when the
- * text names a different medicine, the text wins. Strips of the same medicine are added up into one line.
+ * when the text read on that strip agrees, or when nothing was read there; when the text names a different medicine
+ * (that is not a neighbouring strip's), the text wins. Strips of the same medicine are added up into one line.
  */
 class StripResolver(
     private val flags: FlagEvaluator,
@@ -79,6 +79,9 @@ class StripResolver(
         val usedPockets = HashSet<Detection>()
         val usedNames = HashSet<NameHit>()
         val pieces = mutableListOf<Piece>()
+        // Medicines the model sees as strips somewhere in this photo. Text naming one of them next to a different
+        // strip was read off the neighbouring piece (pieces touch or overlap in group photos), not this one.
+        val stripMedIds = strips.mapNotNull { s -> s.label?.let(medicineFor) }.toSet()
 
         for (s in strips) {
             // Tilted strips (oriented models) are tested along their own axes, so a neighbour's pockets stay out.
@@ -88,7 +91,7 @@ class StripResolver(
             val near = names.filter { it !in usedNames && it.candidates.isNotEmpty() && s.containsPoint(it.box.cx, it.box.cy, margin) }
             usedNames += near
             val modelId = s.label?.let(medicineFor)
-            val ocrBest = GroupingDedupe.best(near)
+            val ocrBest = GroupingDedupe.best(near.filter { h -> modelId == null || h.topId == modelId || h.topId !in stripMedIds })
             val text = near.joinToString(" ") { it.text }.ifBlank { null }
 
             val piece = when {
@@ -172,8 +175,12 @@ class StripResolver(
     }
 
     companion object {
-        /** With no readable text on the strip, the model's name is used only from this confidence up. */
-        const val MODEL_ALONE_MIN = 0.90f
+        /**
+         * With no readable text on the strip, the model's name is used from this confidence up (still to be checked).
+         * The model names the strips it was trained on reliably even when text on a tilted or upside-down piece
+         * cannot be read, so every detected piece goes on the bill.
+         */
+        const val MODEL_ALONE_MIN = 0.50f
         /** The model's pick counts as agreeing with the text when it scores within this of the text's top match. */
         const val AGREE_MARGIN = 0.12
     }
