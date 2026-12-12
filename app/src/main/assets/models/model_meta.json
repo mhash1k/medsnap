@@ -1,5 +1,5 @@
 {
- "version": "v2",
+ "version": "v3",
  "input_size": 640,
  "class_names": [
   "ace_500",
@@ -23,5 +23,6 @@
   "novogain",
   "esonix_20",
   "alcet_5"
- ]
+ ],
+ "task": "obb"
 }
