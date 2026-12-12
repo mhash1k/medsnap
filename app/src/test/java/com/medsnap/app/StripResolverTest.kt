@@ -128,4 +128,12 @@ class StripResolverTest {
         assertEquals(DetClass.TABLET, dets[1].cls)
         assertEquals("pocket", dets[1].label)
     }
+
+    @Test fun modelSettlesACloseTextMatch() {
+        // Text reads "Tyclav" but not which strength: Tyclav 500 (id 5) on top, 250 (id 4, the model's pick) close behind.
+        val hit = NameHit(BBox(10f, 10f, 70f, 25f), listOf(MatchCandidate(5, 0.90), MatchCandidate(4, 0.85)), "Tyclav")
+        val line = resolver.resolve(listOf(strip("tyclav_375", 0f, 0f, 200f, 60f)), listOf(hit)).lines.single()
+        assertEquals(4L, line.medicineId)
+        assertEquals("MT|A0", line.detectedBy)
+    }
 }

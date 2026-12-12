@@ -91,8 +91,9 @@ class StripResolver(
             val text = near.joinToString(" ") { it.text }.ifBlank { null }
 
             val piece = when {
-                // The text on the strip says the same: certain.
-                modelId != null && near.any { it.topId == modelId } ->
+                // The text on the strip says the same, or lists the model's pick among its close options
+                // (same brand, strength not readable): certain.
+                modelId != null && near.any { h -> h.topId == modelId || h.candidates.any { it.id == modelId && it.score >= h.topScore - AGREE_MARGIN } } ->
                     Piece("MT", modelId, listOf(MatchCandidate(modelId, 1.0)) + others(near, modelId), Flag.GREEN, mine, s, text)
                 // The text names another medicine: believe the text, keep the model's guess as an option.
                 ocrBest != null -> {
@@ -172,6 +173,8 @@ class StripResolver(
     companion object {
         /** With no readable text on the strip, the model's name is used only from this confidence up. */
         const val MODEL_ALONE_MIN = 0.90f
+        /** The model's pick counts as agreeing with the text when it scores within this of the text's top match. */
+        const val AGREE_MARGIN = 0.12
     }
 }
 
