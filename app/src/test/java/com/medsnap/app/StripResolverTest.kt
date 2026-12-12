@@ -83,16 +83,27 @@ class StripResolverTest {
         assertTrue(line.candidates.any { it.id == 2L })
     }
 
-    @Test fun modelAloneMustBeVerySure() {
-        val unsure = resolver.resolve(listOf(strip("tyclav_375", 0f, 0f, 200f, 60f, 0.72f)) + pockets(3, 5f, 5f), emptyList()).lines.single()
+    @Test fun modelAloneNeedsSomeConfidence() {
+        val unsure = resolver.resolve(listOf(strip("tyclav_375", 0f, 0f, 200f, 60f, 0.42f)) + pockets(3, 5f, 5f), emptyList()).lines.single()
         assertNull(unsure.medicineId)
         assertEquals(Flag.RED, unsure.flag)
         assertEquals(4L, unsure.candidates.first().id)
-        val sure = resolver.resolve(listOf(strip("tyclav_375", 0f, 0f, 200f, 60f, 0.95f)) + pockets(3, 5f, 5f), emptyList()).lines.single()
+        // A tilted or upside-down piece whose text cannot be read still goes on the bill (group photo: 0.87).
+        val sure = resolver.resolve(listOf(strip("tyclav_375", 0f, 0f, 200f, 60f, 0.87f)) + pockets(3, 5f, 5f), emptyList()).lines.single()
         assertEquals(4L, sure.medicineId)
         assertEquals(3, sure.quantity)
         assertEquals(Flag.YELLOW, sure.flag)
         assertEquals("M|A", sure.detectedBy)
+    }
+
+    @Test fun neighbourTextDoesNotRenameAStrip() {
+        // Group photo: Alcet overlaps the Tyclav piece, and Tyclav's text lies inside Alcet's box edge.
+        val dets = listOf(strip("alcet_5", 0f, 0f, 300f, 100f, 0.9f), strip("tyclav_375", 250f, 50f, 500f, 200f, 0.88f)) +
+            pockets(4, 5f, 5f) + pockets(2, 380f, 150f)
+        val r = resolver.resolve(dets, listOf(text(4, 260f, 80f), text(4, 400f, 160f)))
+        assertEquals(setOf(1L, 4L), r.lines.map { it.medicineId }.toSet())
+        assertEquals(4, r.lines.single { it.medicineId == 1L }.quantity)
+        assertEquals(2, r.lines.single { it.medicineId == 4L }.quantity)
     }
 
     @Test fun textAndPocketsOutsideStripsAreLeftForTheOldPath() {

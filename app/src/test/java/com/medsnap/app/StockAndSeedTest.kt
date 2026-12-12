@@ -90,4 +90,17 @@ class SeedFileTest {
         assertTrue(rows.none { it.priceVerified })
         assertTrue(rows.map { it.form }.toSet().size >= 6)
     }
+
+    @Test fun everyTrainedStripLabelFindsItsMedicine() {
+        val f = listOf("src/main/assets/seed/medicines.csv", "app/src/main/assets/seed/medicines.csv").map { java.io.File(it) }.first { it.exists() }
+        val meds = SeedCsv.parse(f.readLines(Charsets.UTF_8)).mapIndexed { i, r ->
+            com.medsnap.app.data.db.entities.MedicineEntity(id = i + 1L, brand = r.brand, strength = r.strength, form = r.form)
+        }
+        val labels = listOf("ace_500", "alcet_5", "duralax_5", "esonix_20", "napa_500", "napa_extra", "napa_rapid_500", "novogain", "pocket", "sergel_20", "tyclav_375")
+        val model = com.medsnap.app.ai.count.ModelMeta("v3", 640, labels, 0.35f, 0.5f)
+        val ids = com.medsnap.app.data.seed.TrainedStockSetup.trainedIds(model, meds)
+        assertEquals(10, ids.size)
+        val names = meds.filter { it.id in ids }.map { it.displayName }.toSet()
+        assertTrue(names.toString(), "Tyclav 250 mg+125 mg" in names && "Napa Rapid 500 mg" in names && "Napa 500 mg" in names)
+    }
 }

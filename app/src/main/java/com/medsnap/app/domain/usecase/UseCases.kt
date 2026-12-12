@@ -90,7 +90,7 @@ class ScanPhotoUseCase @Inject constructor(
                 // print into several blocks); text height sets the distance, so it works for any photo size.
                 val reach = minOf(line.box.width, line.box.height).coerceAtLeast(1f) * CONTEXT_REACH
                 val context = allLines.filter { it.box.distanceTo(line.box.cx, line.box.cy) <= reach }.joinToString(" ") { it.text }
-                snap.matcher.matchOcrLine(line.text, useful.getOrNull(i + 1)?.text, context, fullText)
+                snap.photoMatcher.matchOcrLine(line.text, useful.getOrNull(i + 1)?.text, context, fullText)
                     ?.let { NameHit(line.box, it.candidates, line.text) to it.confirmed }
             }
         }.let { hits ->
@@ -105,7 +105,7 @@ class ScanPhotoUseCase @Inject constructor(
                 val useful = b.lines.filterNot { TextNormalizer.isNoise(it.text) }
                 if (useful.isEmpty()) return@mapNotNull null
                 val text = useful.joinToString(" ") { it.text }
-                val cands = snap.matcher.matchOcrBlock(text, fullText)
+                val cands = snap.photoMatcher.matchOcrBlock(text, fullText)
                 if (cands.isEmpty()) null else NameHit(b.box, cands, text)
             }
         }
@@ -122,7 +122,7 @@ class ScanPhotoUseCase @Inject constructor(
                         it.brand.equals(want.brand, ignoreCase = true) &&
                             StripLabels.normStrength(it.strength) == StripLabels.normStrength(want.strength) &&
                             (want.form == null || it.form == want.form)
-                    }?.id
+                    }?.id?.takeIf(snap::photoAllows)
                 }
             }
             StripResolver(flagEval, { labelMeds[it] }, infoOf, stripMeta.groupA).resolve(dets, names)
@@ -133,7 +133,11 @@ class ScanPhotoUseCase @Inject constructor(
         // Brand-like names printed on the strips that are not in the medicine list (e.g. a newer medicine).
         val unknown = if (lineNames.isEmpty()) emptyList() else snap.matcher.unknownNames(
             allLines.map { it.text }, lineNames.map { it.text },
-        ).map { name ->
+        ).filterNot { name ->
+            // A medicine in the catalog that is out of stock is left out, not reported as unknown.
+            snap.photoMatcher !== snap.matcher &&
+                (snap.matcher.matchOcrLine(name, null, name, fullText)?.candidates?.firstOrNull()?.score ?: 0.0) >= KNOWN_NAME_MIN
+        }.map { name ->
             val box = allLines.firstOrNull { it.text.contains(name) }?.box
             ScanLine(null, emptyList(), name, 0, false, 0f, 0.0, SaleUnit.PIECE, 1, Flag.RED, box, emptyList())
         }
@@ -167,6 +171,8 @@ class ScanPhotoUseCase @Inject constructor(
     private companion object {
         /** How far (in text heights) from a name line to look for its strength. */
         const val CONTEXT_REACH = 4f
+        /** Match score above which a name read on a photo is a catalog medicine (just not in stock). */
+        const val KNOWN_NAME_MIN = 0.85
     }
 
     private fun cropOf(src: Bitmap, b: BBox): Bitmap {
