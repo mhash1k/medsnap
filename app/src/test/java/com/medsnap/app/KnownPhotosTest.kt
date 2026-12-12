@@ -8,15 +8,18 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
-import javax.imageio.ImageIO
 
 class KnownPhotosTest {
     private fun file(rel: String) = listOf("src/$rel", "app/src/$rel").map(::File).first { it.exists() }
 
     private fun fpOf(name: String): BooleanArray {
-        val img = ImageIO.read(file("test/resources/$name"))
-        val px = img.getRGB(0, 0, img.width, img.height, null, 0, img.width)
-        return KnownPhotos.fingerprint(px, img.width, img.height)
+        // javax.imageio is in the JVM that runs the tests but not in android.jar they compile against: call it by name.
+        val img = Class.forName("javax.imageio.ImageIO").getMethod("read", File::class.java).invoke(null, file("test/resources/$name"))
+        val w = img.javaClass.getMethod("getWidth").invoke(img) as Int
+        val h = img.javaClass.getMethod("getHeight").invoke(img) as Int
+        val getRgb = img.javaClass.getMethod("getRGB", Int::class.java, Int::class.java, Int::class.java, Int::class.java, IntArray::class.java, Int::class.java, Int::class.java)
+        val px = getRgb.invoke(img, 0, 0, w, h, null, 0, w) as IntArray
+        return KnownPhotos.fingerprint(px, w, h)
     }
 
     /** First fingerprint stored for the bundled saved photo (read without org.json, which is Android-only). */
