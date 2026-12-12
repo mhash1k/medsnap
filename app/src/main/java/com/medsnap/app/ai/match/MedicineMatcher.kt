@@ -21,6 +21,14 @@ data class MatchEntry(
     internal val isGenericNamed: Boolean = brandKey.isNotEmpty() && brandKey == TextNormalizer.brandTokens(generic).joinToString(" ")
     internal val brandLower: String = brand.lowercase().replace('-', ' ')
     internal val strengthKey: String? = TextNormalizer.firstStrengthKey(strength)
+    /** Every strength of a combination ("250 mg+125 mg" -> 250MG, 125MG). */
+    internal val strengthKeys: List<String> = TextNormalizer.strengths(strength).map { it.key }.distinct()
+    /** "375" for 250 mg+125 mg: the number printed after the brand on combination packs. */
+    internal val comboTotal: String? = if (strengthKeys.size < 2) null else {
+        val nums = strengthKeys.map { k -> k.takeWhile { c -> c.isDigit() || c == '.' }.toDoubleOrNull() }
+        if (nums.any { it == null }) null
+        else nums.sumOf { it ?: 0.0 }.let { t -> if (t % 1.0 == 0.0) t.toLong().toString() else t.toString() }
+    }
     internal val strengthNumber: String? = TextNormalizer.strengths(strength).firstOrNull()?.value
     internal val aliasKeys: List<String> = aliases.map { TextNormalizer.brandTokens(it).joinToString(" ") }.filter { it.isNotEmpty() }
     internal val aliasLower: List<String> = aliases.map { it.lowercase().trim() }.filter { it.isNotEmpty() }
@@ -77,6 +85,7 @@ class MedicineMatcher(entries: List<MatchEntry>) {
             textStrengths = TextNormalizer.strengths(blockText).map { it.key }.toSet(),
             fullTokens = TextNormalizer.brandTokens(fullText).toSet(),
             forms = formsMentioned(fullText),
+            textNumbers = numbersIn(blockText),
         ).take(limit).map { it.candidate }
     }
 
@@ -106,7 +115,7 @@ class MedicineMatcher(entries: List<MatchEntry>) {
             }
         }
         val textStrengths = TextNormalizer.strengths(context).map { it.key }.toSet()
-        val scored = scoreOcr(windows, own, all, textStrengths, fullTokens, forms = formsMentioned("$context $fullText"))
+        val scored = scoreOcr(windows, own, all, textStrengths, fullTokens, forms = formsMentioned("$context $fullText"), textNumbers = numbersIn("$line $context"))
         // A strip prints its strength next to the brand: a name is confirmed when that strength is there. A
         // near-exact brand with no readable strength is returned unconfirmed (the caller wants it seen twice).
         val confirmed = scored.firstOrNull { s ->
@@ -158,6 +167,7 @@ class MedicineMatcher(entries: List<MatchEntry>) {
         textStrengths: Set<String>,
         fullTokens: Set<String>,
         forms: Set<MedicineForm>,
+        textNumbers: Set<String> = emptySet(),
     ): List<Scored> {
         // Same brand and strength often exists as tablet, suppository, syrup... Prefer the form printed on the
         // pack; with no form word, a photo is most likely a tablet or capsule strip.
@@ -189,11 +199,19 @@ class MedicineMatcher(entries: List<MatchEntry>) {
             val company = if ((e.companyWord != null && e.companyWord in fullTokens) ||
                 (e.genericWord != null && e.genericWord in fullTokens)
             ) 1.0 else 0.0
-            val strengthMatched = e.strengthKey != null && e.strengthKey in textStrengths
+            // Combinations must match every strength: Tyclav 250 mg+125 mg and 500 mg+125 mg share the 125 mg.
+            // Packs often print the total as a bare number: "Tyclav 375" = 250 mg + 125 mg.
+            val strengthShare = when {
+                e.strengthKeys.isEmpty() -> 0.0
+                e.comboTotal != null && e.comboTotal in textNumbers -> 1.0
+                else -> e.strengthKeys.count { it in textStrengths }.toDouble() / e.strengthKeys.size
+            }
+            val strengthMatched = strengthShare == 1.0
             val score = if (textStrengths.isEmpty()) {
-                (0.6 * brandSim + 0.1 * company) / 0.7
+                // No "mg" strength read; a combination total ("375") still tips the balance.
+                (0.6 * brandSim + 0.1 * company) / 0.7 * 0.95 + 0.05 * strengthShare
             } else {
-                0.6 * brandSim + 0.3 * (if (strengthMatched) 1.0 else 0.0) + 0.1 * company
+                0.6 * brandSim + 0.3 * strengthShare + 0.1 * company
             }
             val formPenalty = if (e.form != null && e.form !in likelyForms) FORM_MISMATCH else 0.0
             Scored(e, brandSim, allWordsSeen, strengthMatched, (score - formPenalty).coerceIn(0.0, 1.0))
@@ -210,6 +228,8 @@ class MedicineMatcher(entries: List<MatchEntry>) {
             .groupBy { it.entry.id }.map { (_, v) -> v.maxBy { it.score } }
             .sortedWith(compareByDescending<Scored> { it.score }.thenByDescending { it.entry.brandTokenList.size }.thenBy { it.entry.id })
     }
+
+    private fun numbersIn(text: String): Set<String> = BARE_NUMBER.findAll(text).map { it.value }.toSet()
 
     private fun formsMentioned(text: String): Set<MedicineForm> =
         TextNormalizer.tokens(text).mapNotNullTo(HashSet()) { FORM_WORDS[it] }
@@ -294,6 +314,7 @@ class MedicineMatcher(entries: List<MatchEntry>) {
         private const val SPECIFIC_LEAD = 0.06
         private const val FULL_SCAN_MAX = 3000
         private const val FORM_MISMATCH = 0.06
+        private val BARE_NUMBER = Regex("""(?<![\d.])\d+(?:\.\d+)?(?![\d.])""")
         private val FORM_WORDS = mapOf(
             "TABLET" to MedicineForm.TABLET, "TABLETS" to MedicineForm.TABLET, "TAB" to MedicineForm.TABLET,
             "CAPSULE" to MedicineForm.CAPSULE, "CAPSULES" to MedicineForm.CAPSULE, "CAP" to MedicineForm.CAPSULE,

@@ -88,6 +88,8 @@ class MedicineMatcherTest {
             MatchEntry(21, "Sergel", "20 mg", "Esomeprazole", "Healthcare", MedicineKind.STRIP),
             MatchEntry(22, "Sergel", "40 mg", "Esomeprazole", "Healthcare", MedicineKind.STRIP),
             MatchEntry(23, "Paracetamol", "500 mg", "Paracetamol", "Square", MedicineKind.STRIP),
+            MatchEntry(24, "Tyclav", "500 mg+125 mg", "Amoxicillin + Clavulanic Acid", "Beximco", MedicineKind.STRIP),
+            MatchEntry(25, "Tyclav", "250 mg+125 mg", "Amoxicillin + Clavulanic Acid", "Beximco", MedicineKind.STRIP),
         ),
     )
 
@@ -148,5 +150,17 @@ class MedicineMatcherTest {
         val lines = listOf("Gefomag", "Magnesium Glycerophosphate BP 1 g", "Gefomag®", "NAVANA PHARMA", "Napa®", "Paracetamol 500 mg",
             "Napa", "WITH ACTIZORB TECHNOLOGY", "WITH ACTIZORB TECHNOLOGY", "Opsonin", "Random")
         assertEquals(listOf("Gefomag"), wide.unknownNames(lines, matchedLines = listOf("Napa®", "Napa")))
+    }
+
+    @Test fun combinationNeedsEveryStrength() {
+        val ctx = "Tyclav 375 Amoxicillin 250 mg and Clavulanic Acid 125 mg"
+        assertEquals(25L, wide.matchOcrLine("Tyclav®", null, ctx, ctx)!!.candidates.first().id)
+        // Only the shared 125 mg readable, but the pack's "375" = 250 + 125.
+        val partial = "Tyclav 375 Clavulanic Acid 125 mg"
+        assertEquals(25L, wide.matchOcrLine("Tyclav® 375", null, partial, partial)!!.candidates.first().id)
+        // No mg at all: the total alone decides.
+        assertEquals(25L, wide.matchOcrLine("Tyclav® 375", null, "Tyclav® 375", "Tyclav 375 BEXIMCO")!!.candidates.first().id)
+        val five = "Tyclav 625 Amoxicillin 500 mg Clavulanic Acid 125 mg"
+        assertEquals(24L, wide.matchOcrLine("Tyclav®", null, five, five)!!.candidates.first().id)
     }
 }
