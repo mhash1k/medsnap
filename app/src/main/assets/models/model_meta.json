@@ -1,12 +1,15 @@
 {
- "version": "v1",
+ "version": "v2",
  "input_size": 640,
  "class_names": [
   "ace_500",
   "alcet_5",
   "duralax_5",
+  "esonix_20",
   "napa_500",
   "napa_extra",
+  "napa_rapid_500",
+  "novogain",
   "pocket",
   "sergel_20",
   "tyclav_375"
@@ -16,6 +19,9 @@
  "pocket_class": "pocket",
  "group_a": [
   "tyclav_375",
+  "napa_rapid_500",
+  "novogain",
+  "esonix_20",
   "alcet_5"
  ]
 }
